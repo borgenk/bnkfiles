@@ -33,7 +33,10 @@ impl State {
         if self.thumb_writer.is_none() || self.rows.is_empty() {
             return;
         }
-        let edge = self.thumb_size().min(u16::MAX as u32) as u16;
+        let spec = self.thumb_spec();
+        let Ok(edge) = u16::try_from(spec.edge) else {
+            return;
+        };
         let (mut out, mut kept): (Vec<Cached>, Vec<Cached>) = (Vec::new(), Vec::new());
         for row in 0..self.rows.len() {
             let Some(entry) = self.row_entry(row) else {
@@ -46,7 +49,7 @@ impl State {
                 .file_name()
                 .and_then(|n| self.saved_thumbs.get(n))
             {
-                if saved.matches(entry, edge) {
+                if saved.matches(entry, spec) {
                     kept.push(saved.clone());
                     continue;
                 }
@@ -69,6 +72,8 @@ impl State {
                 mtime_secs: entry.mtime_secs,
                 size: entry.size,
                 edge,
+                fit: spec.fit,
+                opaque: image.opaque,
                 width,
                 height,
                 pixels,

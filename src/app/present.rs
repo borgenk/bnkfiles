@@ -1723,6 +1723,7 @@ mod tests {
             rect: rect(x),
             key: ImageKey::full(name),
             generation: 7,
+            crop: None,
         };
         let list = vec![image("drawn.png", 0), image("dropped.png", 100)];
         let undrawn = [TextureKey {

@@ -35,7 +35,7 @@ use std::thread::JoinHandle;
 use crate::platform::error::{Error, Result};
 use crate::platform::ffi;
 use crate::platform::pixel;
-use crate::render::image::{self, Image, ImageKey, Limits};
+use crate::render::image::{self, Image, ImageKey, Limits, ThumbFit, ThumbSpec};
 
 /// Total decode-time memory the pool will commit at once, across all workers. This
 /// bounds the *transient* peak while images are being decoded; the resident decoded
@@ -49,7 +49,7 @@ const DECODE_MEMORY_BUDGET: usize = 512 * 1024 * 1024;
 #[derive(Clone, Copy)]
 pub enum Job {
     Full,
-    Thumb { size: u32 },
+    Thumb(ThumbSpec),
 }
 
 /// Scheduling priority. Ordered most-urgent first: the full image the viewer is
@@ -370,7 +370,7 @@ fn decode_request(shared: &Shared, req: Req) -> Response {
             let outcome = match decoded {
                 Ok(image) => match req.job {
                     Job::Full => Outcome::Decoded(image),
-                    Job::Thumb { size } => Outcome::Decoded(thumbnail(&image, size)),
+                    Job::Thumb(spec) => Outcome::Decoded(thumbnail(&image, spec)),
                 },
                 Err(e) => Outcome::Failed(e.to_string()),
             };
@@ -419,23 +419,47 @@ fn release_memory(shared: &Shared, n: usize) {
     shared.memory.notify_all();
 }
 
-/// A copy of `image` fitted inside `size` x `size`, never upscaled.
+/// How long a covering thumbnail may be, in edges. A scrolling screenshot
+/// many screens long keeps a thumbnail a few hundred kilobytes, not tens of
+/// megabytes, of which a square cell shows only the middle.
+const MAX_COVER_LENGTH: u64 = 8;
+
+/// A copy of the whole of `image` made to `spec`, never enlarged: the GPU
+/// enlarges a small one where it is drawn.
+///
+/// [`ThumbFit::Cover`] shrinks a picture until its short side is the edge,
+/// which is all the painter's crop to the square needs, or its long side is
+/// [`MAX_COVER_LENGTH`] edges, whichever is smaller. [`ThumbFit::Contain`]
+/// fits it inside the square.
 ///
 /// The resample is the leaf's area filter, which weighs every source pixel that
 /// falls under a destination one. A bilinear tap reads four samples wherever it
 /// lands, so shrinking a 4000px photo to a 160px cell would skip most of it and
 /// alias what it kept: thumbnails would shimmer and sparkle where the original has
 /// fine detail.
-fn thumbnail(image: &Image, size: u32) -> Image {
-    let scale = (size as f32 / image.width as f32)
-        .min(size as f32 / image.height as f32)
-        .min(1.0);
-    let w = ((image.width as f32 * scale) as u32).max(1);
-    let h = ((image.height as f32 * scale) as u32).max(1);
+fn thumbnail(image: &Image, spec: ThumbSpec) -> Image {
+    let (w, h) = (image.width.max(1), image.height.max(1));
+    let (long, short) = (u64::from(w.max(h)), u64::from(w.min(h)));
+    let edge = u64::from(spec.edge);
+    // The side that is brought down to `bound`, and so lands on it exactly.
+    let (side, bound) = match spec.fit {
+        ThumbFit::Cover if long <= short * MAX_COVER_LENGTH => (short, edge),
+        ThumbFit::Cover => (long, edge * MAX_COVER_LENGTH),
+        ThumbFit::Contain => (long, edge),
+    };
+    let fit = |n: u32| {
+        if side > bound {
+            (u64::from(n) * bound / side).max(1) as u32
+        } else {
+            n
+        }
+    };
+    let (tw, th) = (fit(w), fit(h));
     Image {
-        pixels: pixel::resample_argb(&image.pixels, image.width, image.height, w as i32, h as i32),
-        width: w,
-        height: h,
+        pixels: pixel::resample_argb(&image.pixels, w, h, tw as i32, th as i32),
+        width: tw,
+        height: th,
+        opaque: image.opaque,
     }
 }
 
@@ -511,6 +535,48 @@ mod tests {
         assert!(decoded, "and the workers were all still there to decode");
 
         std::fs::remove_dir_all(&dir).expect("cleanup");
+    }
+
+    #[test]
+    fn a_covering_thumbnail_keeps_its_short_side_and_a_contained_one_fits_inside() {
+        let picture = |w: u32, h: u32, opaque: bool| Image {
+            pixels: vec![if opaque { 0xff40_8020 } else { 0x8040_8020 }; (w * h) as usize],
+            width: w,
+            height: h,
+            opaque,
+        };
+        let made = |image: &Image, fit| {
+            let t = thumbnail(image, ThumbSpec { edge: 160, fit });
+            assert_eq!(t.opaque, image.opaque, "as opaque as its picture");
+            (t.width, t.height)
+        };
+        let cover = ThumbFit::Cover;
+        // Every shape stays whole and shrinks until its short side is the
+        // edge; the painter crops the long one. Transparency changes nothing.
+        assert_eq!(made(&picture(480, 320, true), cover), (240, 160), "3:2");
+        assert_eq!(made(&picture(320, 480, true), cover), (160, 240), "2:3");
+        assert_eq!(made(&picture(640, 360, true), cover), (284, 160), "16:9");
+        assert_eq!(made(&picture(800, 160, true), cover), (800, 160), "5:1");
+        assert_eq!(made(&picture(480, 320, false), cover), (240, 160), "clear");
+        // A picture smaller than the square keeps its own size: the GPU
+        // enlarges it where it is drawn.
+        assert_eq!(made(&picture(64, 48, true), cover), (64, 48), "small");
+        // The short side lands on the edge exactly, where a float scale of
+        // 160 / 299 truncates it to 159 and the crop is stretched.
+        assert_eq!(made(&picture(449, 299, true), cover), (240, 160), "exact");
+        // Longer than eight edges, the long side comes down to eight edges
+        // instead: a scrolling screenshot, and a sliver.
+        assert_eq!(
+            made(&picture(720, 16384, true), cover),
+            (56, 1280),
+            "scroll"
+        );
+        assert_eq!(made(&picture(1, 4000, true), cover), (1, 1280), "sliver");
+        // Contain fits every picture inside.
+        assert_eq!(
+            made(&picture(320, 240, true), ThumbFit::Contain),
+            (160, 120)
+        );
     }
 
     fn pending(class: Class, index: usize, focus: usize, seq: u64) -> Pending {

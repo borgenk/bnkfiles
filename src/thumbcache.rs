@@ -9,7 +9,8 @@
 //!   "BNKT"  u32 version  u32 count
 //!   per entry:  u16 name_len, name
 //!               i64 mtime   u64 size      <- the fingerprint
-//!               u16 edge    u16 w  u16 h  <- what was made
+//!               u16 edge  u8 fit  u8 opaque
+//!               u16 w     u16 h                 <- what was made
 //!               u32 len, raw ARGB pixels  <- w*h*4 bytes, little-endian
 //! ```
 //!
@@ -33,18 +34,19 @@ use std::sync::mpsc;
 use std::thread::JoinHandle;
 
 use crate::files::FsEntry;
+use crate::render::image::{ThumbFit, ThumbSpec};
 
 /// Identifies the format. A file that does not start with these four bytes is
 /// not ours and is not read.
 const MAGIC: &[u8; 4] = b"BNKT";
 /// Bumped whenever the layout below changes, so an old cache is discarded rather
 /// than misread as a new one.
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 
 /// The header, and the fixed part of an entry: name_len(2) + mtime(8) + size(8)
-/// + edge(2) + w(2) + h(2) + payload_len(4).
+/// + edge(2) + fit(1) + opaque(1) + w(2) + h(2) + payload_len(4).
 const HEADER: usize = 12;
-const ENTRY_FIXED: usize = 28;
+const ENTRY_FIXED: usize = 30;
 
 /// A ceiling on what will be read back. A directory of thumbnails is a few tens
 /// of megabytes; a file claiming more than this is corrupt or hostile, and
@@ -77,6 +79,12 @@ pub struct Cached {
     /// made for a different cell size is a miss: the display scale changed, and a
     /// 160px thumbnail blown up to 240 looks worse than a fresh decode.
     pub edge: u16,
+    /// How it meets its square. A whole picture made for a masonry tile is not
+    /// one made to cover a square cell, whatever the edge.
+    pub fit: ThumbFit,
+    /// Whether the picture has no transparent pixel, which decides whether a
+    /// checkerboard is drawn behind it.
+    pub opaque: bool,
     pub width: u16,
     pub height: u16,
     /// The thumbnail itself: `width * height` pixels, four little-endian bytes
@@ -90,9 +98,10 @@ impl Cached {
         ENTRY_FIXED + self.name.len() + self.pixels.len()
     }
 
-    /// Whether this entry still describes `entry`, at the size being drawn.
-    pub fn matches(&self, entry: &FsEntry, edge: u16) -> bool {
-        self.edge == edge
+    /// Whether this entry still describes `entry`, made to the spec being drawn.
+    pub fn matches(&self, entry: &FsEntry, spec: ThumbSpec) -> bool {
+        u32::from(self.edge) == spec.edge
+            && self.fit == spec.fit
             && self.mtime_secs == entry.mtime_secs
             && self.size == entry.size
             && entry.path.file_name() == Some(self.name.as_os_str())
@@ -134,6 +143,8 @@ pub fn encode(entries: &[Cached]) -> Vec<u8> {
         out.extend_from_slice(&entry.mtime_secs.to_le_bytes());
         out.extend_from_slice(&entry.size.to_le_bytes());
         out.extend_from_slice(&entry.edge.to_le_bytes());
+        out.push(fit_byte(entry.fit));
+        out.push(u8::from(entry.opaque));
         out.extend_from_slice(&entry.width.to_le_bytes());
         out.extend_from_slice(&entry.height.to_le_bytes());
         out.extend_from_slice(&(entry.pixels.len() as u32).to_le_bytes());
@@ -172,6 +183,12 @@ pub fn decode(bytes: &[u8]) -> Option<Vec<Cached>> {
         let mtime_secs = i64::from_le_bytes(take(&mut at, 8)?.try_into().ok()?);
         let size = u64::from_le_bytes(take(&mut at, 8)?.try_into().ok()?);
         let edge = u16::from_le_bytes(take(&mut at, 2)?.try_into().ok()?);
+        let fit = fit_from_byte(*take(&mut at, 1)?.first()?)?;
+        let opaque = match take(&mut at, 1)?.first()? {
+            0 => false,
+            1 => true,
+            _ => return None,
+        };
         let width = u16::from_le_bytes(take(&mut at, 2)?.try_into().ok()?);
         let height = u16::from_le_bytes(take(&mut at, 2)?.try_into().ok()?);
         let payload_len = u32::from_le_bytes(take(&mut at, 4)?.try_into().ok()?) as usize;
@@ -190,6 +207,8 @@ pub fn decode(bytes: &[u8]) -> Option<Vec<Cached>> {
             mtime_secs,
             size,
             edge,
+            fit,
+            opaque,
             width,
             height,
             pixels,
@@ -197,6 +216,23 @@ pub fn decode(bytes: &[u8]) -> Option<Vec<Cached>> {
     }
     // Trailing bytes mean the file is not what its header said it was.
     (at == bytes.len()).then_some(entries)
+}
+
+/// A fit's byte in the file.
+fn fit_byte(fit: ThumbFit) -> u8 {
+    match fit {
+        ThumbFit::Contain => 0,
+        ThumbFit::Cover => 1,
+    }
+}
+
+/// The fit a byte names, or `None` for one no fit has.
+fn fit_from_byte(byte: u8) -> Option<ThumbFit> {
+    match byte {
+        0 => Some(ThumbFit::Contain),
+        1 => Some(ThumbFit::Cover),
+        _ => None,
+    }
 }
 
 /// The directory the caches live in.
@@ -315,10 +351,13 @@ impl Cache {
 /// it, and a real encoder is not worth owning for the disk it would save. Raw
 /// also makes the load side free: a cached thumbnail is unpacked straight into
 /// pixels with no decoder in the path at all.
+///
+/// `None` for a payload larger than [`MAX_PAYLOAD`]: [`decode`] refuses the
+/// whole file for one such entry, so it is never written.
 pub fn pack_pixels(pixels: &[u32], width: u16, height: u16) -> Option<Vec<u8>> {
     let (w, h) = (width as usize, height as usize);
     let count = w.checked_mul(h)?;
-    if count == 0 || pixels.len() < count {
+    if count == 0 || pixels.len() < count || count * 4 > MAX_PAYLOAD {
         return None;
     }
     let mut out = Vec::with_capacity(count * 4);
@@ -449,9 +488,19 @@ mod tests {
             mtime_secs: 1_700_000_000,
             size: 4096,
             edge: 160,
+            fit: ThumbFit::Cover,
+            opaque: true,
             width: w,
             height: h,
             pixels: pack_pixels(&vec![0xff80_8080; w as usize * h as usize], w, h).expect("pack"),
+        }
+    }
+
+    /// A square cell's thumbnail spec at `edge`.
+    fn spec(edge: u32) -> ThumbSpec {
+        ThumbSpec {
+            edge,
+            fit: ThumbFit::Cover,
         }
     }
 
@@ -493,8 +542,8 @@ mod tests {
             path: PathBuf::from(name),
             ..entry(&name.to_string_lossy(), saved.mtime_secs, saved.size)
         };
-        assert!(back[0].matches(&file(&one), saved.edge));
-        assert!(!back[0].matches(&file(&other), saved.edge));
+        assert!(back[0].matches(&file(&one), spec(160)));
+        assert!(!back[0].matches(&file(&other), spec(160)));
     }
 
     #[test]
@@ -572,15 +621,44 @@ mod tests {
     #[test]
     fn an_entry_only_matches_the_file_it_was_made_from() {
         let c = cached("photo.png", 2, 2);
-        assert!(c.matches(&entry("photo.png", 1_700_000_000, 4096), 160));
+        assert!(c.matches(&entry("photo.png", 1_700_000_000, 4096), spec(160)));
         // Any part of the fingerprint changing is a miss: an edited photo must
         // show its new contents, not a cached picture of the old ones.
-        assert!(!c.matches(&entry("photo.png", 1_700_000_001, 4096), 160));
-        assert!(!c.matches(&entry("photo.png", 1_700_000_000, 4097), 160));
-        assert!(!c.matches(&entry("other.png", 1_700_000_000, 4096), 160));
+        assert!(!c.matches(&entry("photo.png", 1_700_000_001, 4096), spec(160)));
+        assert!(!c.matches(&entry("photo.png", 1_700_000_000, 4097), spec(160)));
+        assert!(!c.matches(&entry("other.png", 1_700_000_000, 4096), spec(160)));
         // And a different cell size is a miss too: blowing a 160px thumbnail up
         // to 240 looks worse than decoding afresh.
-        assert!(!c.matches(&entry("photo.png", 1_700_000_000, 4096), 240));
+        assert!(!c.matches(&entry("photo.png", 1_700_000_000, 4096), spec(240)));
+        // As is a different fit: a whole picture made for a masonry tile does
+        // not cover a square cell.
+        let whole = ThumbSpec {
+            edge: 160,
+            fit: ThumbFit::Contain,
+        };
+        assert!(!c.matches(&entry("photo.png", 1_700_000_000, 4096), whole));
+    }
+
+    #[test]
+    fn the_fit_and_opacity_round_trip_and_unknown_bytes_are_refused() {
+        let mut logo = cached("a.png", 2, 2);
+        (logo.fit, logo.opaque) = (ThumbFit::Contain, false);
+        let entries = vec![cached("b.png", 2, 2), logo];
+        let bytes = encode(&entries);
+        assert_eq!(decode(&bytes).as_deref(), Some(entries.as_slice()));
+        // The fit and opacity bytes follow the first entry's name, mtime, size
+        // and edge.
+        let fit = HEADER + 2 + "b.png".len() + 8 + 8 + 2;
+        assert_eq!(
+            &bytes[fit..fit + 2],
+            [1, 1],
+            "the first entry covers, opaque"
+        );
+        for at in [fit, fit + 1] {
+            let mut unknown = bytes.clone();
+            unknown[at] = 2;
+            assert_eq!(decode(&unknown), None, "byte {at}");
+        }
     }
 
     /// A cache of this test's own, so tests running side by side never share a
@@ -749,6 +827,19 @@ mod tests {
         assert!(pack_pixels(&[0; 16], 4, 0).is_none());
         // Exactly enough is fine.
         assert!(pack_pixels(&[0xff00_0000; 16], 4, 4).is_some());
+        // A payload the reader would refuse, taking the whole file with it,
+        // is not packed: the largest one it reads is.
+        let (w, h) = (2048u16, (MAX_PAYLOAD / 4 / 2048) as u16);
+        let pixels = vec![0xff00_0000; w as usize * (h as usize + 1)];
+        let largest = pack_pixels(&pixels, w, h).expect("the largest payload packs");
+        let entry = Cached {
+            width: w,
+            height: h,
+            pixels: largest,
+            ..cached("big.png", 1, 1)
+        };
+        assert!(decode(&encode(&[entry])).is_some(), "and reads back");
+        assert!(pack_pixels(&pixels, w, h + 1).is_none());
     }
 
     #[test]

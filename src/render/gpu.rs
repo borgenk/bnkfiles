@@ -29,6 +29,7 @@ pub const MODE_GLYPH: u32 = 1;
 pub const MODE_EMOJI: u32 = 2;
 pub const MODE_IMAGE: u32 = 3;
 pub const MODE_ROUND: u32 = 4;
+pub const MODE_CHECKER: u32 = 5;
 
 /// Atlases start here and double when full, up to [`ATLAS_MAX`] or the device's
 /// largest image if that is smaller ([`GlyphCache::limit_atlases`]); growth
@@ -498,7 +499,19 @@ impl Batcher<'_> {
                 rect,
                 key,
                 generation,
-            } => self.image(*rect, key, *generation),
+                crop,
+            } => self.image(*rect, key, *generation, *crop),
+            DrawCmd::Checker {
+                rect,
+                square,
+                colors: [first, second],
+            } => {
+                // The first colour rides as the vertex colour, the square's side
+                // and the second colour in `extra`; uv is rect-local pixels.
+                let [r, g, b, _] = color_f32(*second);
+                let extra = [(*square).max(1) as f32, r, g, b];
+                self.quad(*rect, MODE_CHECKER, *first, [0.0; 2], extra);
+            }
         }
     }
 
@@ -705,7 +718,7 @@ impl Batcher<'_> {
     /// An image quad over its own texture, naming the texture for upload when
     /// the renderer does not have it yet. An image the store does not hold (not
     /// decoded yet, or evicted) draws nothing.
-    fn image(&mut self, rect: Rect, image: &ImageKey, generation: u64) {
+    fn image(&mut self, rect: Rect, image: &ImageKey, generation: u64, crop: Option<Rect>) {
         if rect.w <= 0 || rect.h <= 0 {
             return;
         }
@@ -716,6 +729,24 @@ impl Batcher<'_> {
         if self.store.generation(image) != Some(generation) {
             return;
         }
+        let Some(pixels) = self.store.get(image) else {
+            return;
+        };
+        // Normalised UVs, so texture() samples the crop (or the whole native
+        // texture) across the display rect (quad.frag mode 3, which ignores the
+        // vertex colour).
+        let uv = match crop {
+            None => [0.0, 0.0, 1.0, 1.0],
+            Some(c) => {
+                let (w, h) = (pixels.width.max(1) as f32, pixels.height.max(1) as f32);
+                [
+                    c.x as f32 / w,
+                    c.y as f32 / h,
+                    (c.x + c.w) as f32 / w,
+                    (c.y + c.h) as f32 / h,
+                ]
+            }
+        };
         let key = TextureKey {
             image: image.clone(),
             generation,
@@ -723,16 +754,7 @@ impl Batcher<'_> {
         if !(self.known_images)(&key) && self.upload_queued.insert(key.clone()) {
             self.image_uploads.push(key.clone());
         }
-        // Normalised UVs so texture() samples the whole native texture across the
-        // display rect (quad.frag mode 3, which ignores the vertex colour).
-        self.quad_uv(
-            rect,
-            MODE_IMAGE,
-            0,
-            [0.0, 0.0, 1.0, 1.0],
-            [0.0; 4],
-            Some(key),
-        );
+        self.quad_uv(rect, MODE_IMAGE, 0, uv, [0.0; 4], Some(key));
     }
 }
 
@@ -996,6 +1018,7 @@ mod tests {
                 rect,
                 key: tiny.clone(),
                 generation,
+                crop: None,
             },
             fill,
         ];
@@ -1027,6 +1050,7 @@ mod tests {
             rect,
             key: tiny.clone(),
             generation,
+            crop: None,
         }];
         let f3 = build_frame(&fonts, &images, &list, &mut cache, &|k| *k == key);
         assert_eq!(
@@ -1052,11 +1076,88 @@ mod tests {
             },
             key: ImageKey::full("nope.png"),
             generation: 0,
+            crop: None,
         }];
         let f = build_frame(&fonts, &images, &list, &mut cache, &|_| false);
         assert!(f.vertices.is_empty());
         assert!(f.batches.is_empty());
         assert!(f.image_uploads.is_empty());
+    }
+
+    #[test]
+    fn a_cropped_image_samples_only_its_crop() {
+        // A square cell shows the middle of a wider thumbnail: the quad samples
+        // that part of the texture rather than squeezing the whole picture in.
+        let fonts = Fonts::new(&[16]).expect("default font");
+        let mut images = ImageStore::new();
+        let key = ImageKey::full("wide.png");
+        images.insert(
+            key.clone(),
+            crate::render::image::Image {
+                pixels: vec![0xff00_0000; 240 * 160],
+                width: 240,
+                height: 160,
+                opaque: true,
+            },
+        );
+        let generation = images.generation(&key).expect("resident");
+        let mut cache = GlyphCache::new();
+        let list = vec![DrawCmd::Image {
+            rect: Rect {
+                x: 0,
+                y: 0,
+                w: 160,
+                h: 160,
+            },
+            key,
+            generation,
+            crop: Some(Rect {
+                x: 40,
+                y: 0,
+                w: 160,
+                h: 160,
+            }),
+        }];
+        let f = build_frame(&fonts, &images, &list, &mut cache, &|_| false);
+        assert_eq!(f.vertices.len(), 6);
+        // The quad's top-left and bottom-right corners.
+        assert_eq!(f.vertices[0].uv, [40.0 / 240.0, 0.0]);
+        assert_eq!(f.vertices[4].uv, [200.0 / 240.0, 1.0]);
+    }
+
+    #[test]
+    fn a_checkerboard_is_one_quad_whatever_its_size() {
+        // Any number of squares, behind a picture of any size, is one quad the
+        // shader patterns, never a fill per square.
+        let fonts = Fonts::new(&[16]).expect("default font");
+        let images = ImageStore::new();
+        let mut cache = GlyphCache::new();
+        let list = vec![DrawCmd::Checker {
+            rect: Rect {
+                x: 10,
+                y: 20,
+                w: 4000,
+                h: 3000,
+            },
+            square: 8,
+            colors: [0x0066_666b, 0x0040_4045],
+        }];
+        let f = build_frame(&fonts, &images, &list, &mut cache, &|_| false);
+        assert_eq!(f.vertices.len(), 6);
+        let v = &f.vertices[0];
+        assert_eq!(v.mode, MODE_CHECKER);
+        assert_eq!(v.uv, [0.0, 0.0], "uv is rect-local pixels");
+        assert_eq!(f.vertices[4].uv, [4000.0, 3000.0]);
+        assert_eq!(v.color, color_f32(0x0066_666b), "the first colour");
+        assert_eq!(
+            v.extra,
+            [
+                8.0,
+                0x40 as f32 / 255.0,
+                0x40 as f32 / 255.0,
+                0x45 as f32 / 255.0
+            ]
+        );
     }
 
     /// A one-run display list at the regular face.

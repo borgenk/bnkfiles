@@ -1,6 +1,6 @@
 // The one fragment shader. Modes (src/render/gpu.rs): 0 solid fill, 1 glyph
 // coverage from the R8 atlas, 2 emoji from the BGRA atlas, 3 an image texture,
-// 4 rounded-rect coverage. Glyph and emoji reads are texelFetch at integer
+// 4 rounded-rect coverage, 5 a checkerboard. Glyph and emoji reads are texelFetch at integer
 // coords so a 1:1 atlas quad reproduces its source texels exactly. An image is
 // an sRGB texture sampled with normalised UVs, so the GPU decodes and scales its
 // native-size texture to the display quad in linear space, keeping resize cheap
@@ -133,6 +133,13 @@ void main() {
         // Image: the sRGB texture is decoded and scaled to the quad in linear
         // space by the sampler, so its result is already linear.
         out_color = image_color(v_uv, uv_dx, uv_dy);
+    } else if (v_mode == 5u) {
+        // Checkerboard: v_extra.x is the square's side in pixels, counted from
+        // the rect's top-left (v_uv is rect-local); the vertex colour fills the
+        // square there and every other one, v_extra.yzw the rest.
+        ivec2 square = ivec2(floor(v_uv / v_extra.x));
+        vec3 c = ((square.x + square.y) & 1) == 0 ? v_color.rgb : v_extra.yzw;
+        out_color = vec4(srgb_to_linear(c), 1.0);
     } else {
         // v_extra is the rect's width, height and corner radius, then the corner
         // mask: 1 rounds the top corners, 3 all four.

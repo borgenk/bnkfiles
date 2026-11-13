@@ -16,7 +16,7 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use crate::masonry::{self, Masonry, Tile};
-use crate::platform::geom::Scale;
+use crate::platform::geom::{Rect, Scale};
 
 /// Thumbnail cell size, gap between cells, and outer padding, in logical pixels.
 pub const THUMB: i32 = 160;
@@ -51,6 +51,27 @@ impl Metrics {
             gap: self.pitch - self.thumb,
             pad: self.pad,
         }
+    }
+}
+
+/// The part of a `width` x `height` thumbnail that fills `cell`: the largest
+/// part with the cell's shape, from its middle, which the GPU scales to the
+/// cell, enlarging it when the thumbnail is smaller.
+pub fn cover_crop(cell: Rect, width: u32, height: u32) -> Rect {
+    let (tw, th) = (i64::from(width.max(1)), i64::from(height.max(1)));
+    let (cw, ch) = (i64::from(cell.w.max(1)), i64::from(cell.h.max(1)));
+    // Wider than the cell's shape: its full height and as much width as that
+    // shape allows. Otherwise its full width, and the height to match.
+    let (w, h) = if tw * ch >= th * cw {
+        ((th * cw / ch).max(1), th)
+    } else {
+        (tw, (tw * ch / cw).max(1))
+    };
+    Rect {
+        x: ((tw - w) / 2) as i32,
+        y: ((th - h) / 2) as i32,
+        w: w as i32,
+        h: h as i32,
     }
 }
 
@@ -105,6 +126,23 @@ impl Layout {
     /// measures its thumb against.
     pub fn content_height(&self, h: i32) -> i32 {
         h + self.max_scroll as i32
+    }
+
+    /// Cell `i`'s picture box in whole pixels, in viewport coordinates moved
+    /// by `(ox, oy)`. Each edge is rounded on its own, so neighbouring cells
+    /// keep their gap rather than meeting or overlapping by a pixel. Halves
+    /// round up, which moves every edge alike wherever the scroll falls, so a
+    /// square cell is exactly its edge even in a row cut by the viewport's top.
+    pub fn cell_rect(&self, i: usize, ox: i32, oy: i32) -> Option<Rect> {
+        let t = self.tile(i)?;
+        let px = |v: f32| (v + 0.5).floor() as i32;
+        let (x, y) = (px(t.x), px(t.y));
+        Some(Rect {
+            x: ox + x,
+            y: oy + y,
+            w: (px(t.x + t.w) - x).max(1),
+            h: (px(t.y + t.h) - y).max(1),
+        })
     }
 
     /// Cell `i`'s picture box in viewport coordinates (scroll applied).
@@ -268,7 +306,8 @@ impl Layout {
 
 #[cfg(test)]
 mod tests {
-    use crate::grid::{Layout, Metrics, Tiling, PAD, SPACING, THUMB};
+    use crate::grid::{cover_crop, Layout, Metrics, Tiling, PAD, SPACING, THUMB};
+    use crate::platform::geom::Rect;
     use crate::platform::geom::Scale;
 
     fn metrics() -> Metrics {
@@ -330,6 +369,25 @@ mod tests {
         assert_eq!(columns(&l), 3, "a 2x window at 2x scale holds the same 3");
         let l = Layout::new(m, 528, 600, 10, 0.0);
         assert_eq!(columns(&l), 1, "the same pixels at 2x hold fewer");
+    }
+
+    #[test]
+    fn every_thumbnail_fills_its_cell_with_its_middle() {
+        let cell = Rect {
+            x: 16,
+            y: 16,
+            w: 160,
+            h: 160,
+        };
+        let at = |x, y, w, h| Rect { x, y, w, h };
+        // Any shape: the middle square.
+        assert_eq!(cover_crop(cell, 240, 160), at(40, 0, 160, 160));
+        assert_eq!(cover_crop(cell, 160, 240), at(0, 40, 160, 160));
+        assert_eq!(cover_crop(cell, 800, 160), at(320, 0, 160, 160));
+        assert_eq!(cover_crop(cell, 160, 160), at(0, 0, 160, 160));
+        // Smaller than the cell, the middle square is what is enlarged.
+        assert_eq!(cover_crop(cell, 64, 48), at(8, 0, 48, 48));
+        assert_eq!(cover_crop(cell, 1, 4000), at(0, 1999, 1, 1));
     }
 
     #[test]

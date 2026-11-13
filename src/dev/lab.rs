@@ -26,7 +26,7 @@ use std::time::Instant;
 use crate::loader::{Class, Job, Loader, Req};
 use crate::platform::error::{Error, Result};
 use crate::platform::ffi::PollSet;
-use crate::render::image::ImageKey;
+use crate::render::image::{ImageKey, ThumbFit, ThumbSpec};
 
 const BASELINE_PATH: &str = "perf/lab-baseline.txt";
 
@@ -41,8 +41,11 @@ const GRID_COUNT: usize = 48;
 const GRID_DIM: (u32, u32) = (1600, 1200);
 /// The one-large-image corpus: a 24-megapixel photo.
 const LARGE_DIM: (u32, u32) = (6000, 4000);
-/// Thumbnail edge, matching a typical grid cell in device pixels.
-const THUMB_SIZE: u32 = 256;
+/// A square cell's thumbnail, at a typical grid cell's edge in device pixels.
+const THUMB: ThumbSpec = ThumbSpec {
+    edge: 256,
+    fit: ThumbFit::Cover,
+};
 
 /// Run the lab: build a corpus, time the scenarios against the real loader, then
 /// compare to (or establish) the baseline.
@@ -121,10 +124,10 @@ fn measure_lab(dir: &Path) -> Result<Vec<(&'static str, u64)>> {
     let grid = time_pipeline(&loader, |loader| {
         for (i, p) in grid_paths.iter().enumerate() {
             loader.request(Req {
-                key: ImageKey::thumb(p, THUMB_SIZE),
+                key: ImageKey::thumb(p, THUMB),
                 index: i,
                 path: p.clone(),
-                job: Job::Thumb { size: THUMB_SIZE },
+                job: Job::Thumb(THUMB),
                 generation: 0,
                 class: Class::Visible,
             });

@@ -13,9 +13,15 @@ pub const BACKGROUND: u32 = 0x001c_1c1f;
 /// The status bar, the explorer's header band, and the help and debug overlays:
 /// panels that sit over the content rather than beside it.
 pub const PANEL_BG: u32 = 0x0014_1417;
-/// A grid cell, behind a thumbnail that has not decoded yet, and the ring drawn
-/// around the selected one.
-pub const CELL_BG: u32 = 0x0026_262A;
+/// A surface a step up from the background: the filter and command fields, the
+/// inspector's picture well, a usage track, the rule under the headings, and the
+/// horizon cut into a picture's icon.
+pub const SURFACE: u32 = 0x0026_262A;
+/// The two squares of the checkerboard behind a picture's transparent parts: a
+/// few steps above the background, so it says "transparent" without drawing
+/// the eye away from the picture over it.
+pub const CHECKER_LIGHT: u32 = 0x002C_2C30;
+pub const CHECKER_DARK: u32 = 0x0022_2226;
 pub const GRID_SELECT: u32 = 0x004D_80E6;
 /// The ring around a selected cell while the keyboard is in another pane.
 pub const GRID_SELECT_IDLE: u32 = 0x004A_5266;

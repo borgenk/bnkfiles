@@ -7,7 +7,7 @@ use std::time::Instant;
 
 use crate::app::{State, ViewMode, PRELOAD_AHEAD, RESIDENT_FULL_BUDGET};
 use crate::loader::{Class, Job, Outcome, Req};
-use crate::render::image::{Image, ImageKey};
+use crate::render::image::{Image, ImageKey, ThumbFit, ThumbSpec};
 use crate::{files, thumbcache};
 
 impl State {
@@ -16,14 +16,19 @@ impl State {
         Some(ImageKey::full(self.images.get(i)?))
     }
 
-    /// The current thumbnail edge, in device pixels, the grid decodes to.
-    pub(super) fn thumb_size(&self) -> u32 {
-        let edge = if self.masonry_now() {
-            self.masonry_edge()
+    /// What the grid's thumbnails are made to at the current layout and scale,
+    /// in device pixels: whole pictures for masonry tiles, and pictures
+    /// covering square cells where they may be cropped to.
+    pub(super) fn thumb_spec(&self) -> ThumbSpec {
+        let (edge, fit) = if self.masonry_now() {
+            (self.masonry_edge(), ThumbFit::Contain)
         } else {
-            self.grid_metrics().thumb
+            (self.grid_metrics().thumb, ThumbFit::Cover)
         };
-        edge.max(1) as u32
+        ThumbSpec {
+            edge: edge.max(1) as u32,
+            fit,
+        }
     }
 
     /// The store key for a file's thumbnail *at the current scale*, so a scale
@@ -33,7 +38,7 @@ impl State {
     /// things — the grid draws directory rows, the viewer walks a gallery — and one
     /// file's thumbnail is one file's thumbnail either way.
     pub(super) fn thumb_key_of(&self, path: &Path) -> ImageKey {
-        ImageKey::thumb(path, self.thumb_size())
+        ImageKey::thumb(path, self.thumb_spec())
     }
 
     /// The store key for the thumbnail of explorer row `row`, when that row is a
@@ -101,14 +106,14 @@ impl State {
         let Some(path) = self.row_entry(row).map(|e| e.path.clone()) else {
             return;
         };
-        let size = self.thumb_size();
-        self.enqueue(key, row, path, Job::Thumb { size }, class);
+        let spec = self.thumb_spec();
+        self.enqueue(key, row, path, Job::Thumb(spec), class);
     }
 
     /// Take the saved thumbnail for `row` into the store, if there is one and it
     /// still describes the file. Reports whether it did.
     pub(super) fn adopt_saved_thumb(&mut self, row: usize, key: &ImageKey) -> bool {
-        let edge = self.thumb_size().min(u16::MAX as u32) as u16;
+        let spec = self.thumb_spec();
         let Some(entry) = self.row_entry(row) else {
             return false;
         };
@@ -119,7 +124,7 @@ impl State {
         else {
             return false;
         };
-        if !saved.matches(entry, edge) {
+        if !saved.matches(entry, spec) {
             return false;
         }
         let (w, h) = (saved.width, saved.height);
@@ -133,6 +138,7 @@ impl State {
                 pixels,
                 width: w as u32,
                 height: h as u32,
+                opaque: saved.opaque,
             },
         );
         self.dirty = true;
@@ -172,7 +178,7 @@ impl State {
             // key can be requested again. The key is absolute (it carries the size for
             // a thumbnail), so this never clears the wrong entry.
             self.inflight.remove(&resp.key);
-            let thumb = matches!(resp.job, Job::Thumb { .. });
+            let thumb = matches!(resp.job, Job::Thumb(_));
             match resp.outcome {
                 Outcome::Skipped => self.pipe_stats.queued_skipped += 1,
                 Outcome::Failed(e) => eprintln!("bnkfiles: {e}"),

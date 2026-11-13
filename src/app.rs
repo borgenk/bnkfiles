@@ -1319,6 +1319,7 @@ mod tests {
                     pixels: vec![0; 4],
                     width: 2,
                     height: 2,
+                    opaque: false,
                 },
             );
         }

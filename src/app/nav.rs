@@ -15,10 +15,7 @@ use crate::keymap::Command;
 use crate::notice::Level;
 use crate::order::Order;
 use crate::places::PlaceKind;
-use crate::platform::geom::Rect;
 use crate::prompt::TextField;
-use crate::render::display::DrawCmd;
-use crate::render::image::ImageKey;
 use crate::select::Selection;
 use crate::settings::Settings;
 use crate::unreadable::{self, Action, Style};
@@ -300,16 +297,6 @@ impl State {
     /// The listing entry row `row` shows.
     pub(super) fn row_entry(&self, row: usize) -> Option<&FsEntry> {
         self.listing.get(*self.rows.get(row)?)
-    }
-
-    /// An image as a drawing command, or nothing if the store does not hold it.
-    pub(super) fn image_cmd(&self, rect: Rect, key: ImageKey) -> Option<DrawCmd> {
-        let generation = self.store.generation(&key)?;
-        Some(DrawCmd::Image {
-            rect,
-            key,
-            generation,
-        })
     }
 
     /// The entry the keyboard is on.

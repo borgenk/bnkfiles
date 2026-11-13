@@ -54,7 +54,7 @@ use crate::platform::geom::Rect;
 use crate::platform::pixel;
 use crate::render::display::DrawCmd;
 use crate::render::gpu::{self, GlyphCache};
-use crate::render::image::{Image, ImageKey, ImageStore, Limits};
+use crate::render::image::{Image, ImageKey, ImageStore, Limits, ThumbFit};
 use crate::scan::{Payload, Scanner};
 use crate::thumbcache::{self, Cached};
 
@@ -244,6 +244,7 @@ fn frame_list() -> Vec<DrawCmd> {
             },
             key: ImageKey::full("photo"),
             generation: 0,
+            crop: None,
         },
         DrawCmd::Fill {
             rect: Rect {
@@ -308,6 +309,8 @@ fn synth_cache(entries: usize) -> Vec<u8> {
             mtime_secs: 1_700_000_000 + i as i64,
             size: 1024 * (i as u64 + 1),
             edge: THUMB_EDGE,
+            fit: ThumbFit::Contain,
+            opaque: true,
             width: w,
             height: h,
             pixels: packed.clone(),
@@ -339,6 +342,7 @@ fn synth_image(w: u32, h: u32) -> Image {
         pixels: synth_argb(w, h),
         width: w,
         height: h,
+        opaque: true,
     }
 }
 

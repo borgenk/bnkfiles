@@ -37,6 +37,10 @@ pub struct Image {
     pub pixels: Vec<u32>,
     pub width: u32,
     pub height: u32,
+    /// Whether the picture has no transparent pixel. The decoder decides, and a
+    /// thumbnail carries its picture's answer, so whatever draws it knows to put
+    /// a checkerboard behind it without reading the pixels again.
+    pub opaque: bool,
 }
 
 /// Caps applied before decoding, to bound work and memory on hostile or malformed
@@ -541,6 +545,7 @@ fn decode_bmp(bytes: &[u8], limits: Limits) -> Result<Image> {
         pixels,
         width: w as u32,
         height: h as u32,
+        opaque: true,
     })
 }
 
@@ -651,10 +656,13 @@ fn pack(bytes: Vec<u8>, w: u32, h: u32) -> Result<Image> {
         1 => pixels.extend(bytes.iter().map(|&g| argb(255, g, g, g))),
         _ => return Err(Error::msg("unexpected channel count")),
     }
+    // Only the channels that carry alpha can make a pixel transparent.
+    let opaque = matches!(channels, 1 | 3) || pixels.iter().all(|p| p >> 24 == 0xff);
     Ok(Image {
         pixels,
         width: w,
         height: h,
+        opaque,
     })
 }
 
@@ -662,12 +670,29 @@ const fn argb(a: u8, r: u8, g: u8, b: u8) -> u32 {
     ((a as u32) << 24) | ((r as u32) << 16) | ((g as u32) << 8) | (b as u32)
 }
 
+/// How a thumbnail meets the square it is made for.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum ThumbFit {
+    /// The whole picture, inside the square.
+    Contain,
+    /// Covering the square, to be cropped to it, where the picture may be
+    /// cropped; the whole picture inside it where it may not.
+    Cover,
+}
+
+/// What a thumbnail is made for: a square of side `edge`, and how it meets it.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct ThumbSpec {
+    pub edge: u32,
+    pub fit: ThumbFit,
+}
+
 /// Which decode of a file an image is: the picture itself, or a thumbnail of it
-/// fitted to a square of the given edge.
+/// made to a [`ThumbSpec`].
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum ImageSize {
     Full,
-    Thumb(u32),
+    Thumb(ThumbSpec),
 }
 
 /// Names one image in the [`ImageStore`]: a file, and which decode of it.
@@ -691,10 +716,10 @@ impl ImageKey {
         }
     }
 
-    pub fn thumb(path: impl Into<PathBuf>, edge: u32) -> Self {
+    pub fn thumb(path: impl Into<PathBuf>, spec: ThumbSpec) -> Self {
         Self {
             path: path.into(),
-            size: ImageSize::Thumb(edge),
+            size: ImageSize::Thumb(spec),
         }
     }
 }
@@ -1002,6 +1027,16 @@ mod tests {
     }
 
     #[test]
+    fn pack_knows_whether_a_picture_is_opaque() {
+        assert!(pack(vec![1, 2, 3, 4, 5, 6], 2, 1).expect("rgb").opaque);
+        assert!(pack(vec![9, 9], 2, 1).expect("grey").opaque);
+        let rgba = |alpha| pack(vec![1, 2, 3, 255, 4, 5, 6, alpha], 2, 1).expect("rgba");
+        assert!(rgba(255).opaque, "an alpha channel that is full everywhere");
+        assert!(!rgba(254).opaque, "one pixel not quite opaque");
+        assert!(!pack(vec![7, 0], 1, 1).expect("grey and alpha").opaque);
+    }
+
+    #[test]
     fn pack_rejects_a_size_that_does_not_match_the_dimensions() {
         // 5 bytes cannot be a whole number of channels over 2 pixels.
         assert!(pack(vec![1, 2, 3, 4, 5], 2, 1).is_err());
@@ -1013,9 +1048,10 @@ mod tests {
     fn the_store_holds_what_the_app_puts_in_it() {
         let mut store = ImageStore::new();
         assert_eq!(store.len(), 0);
+        let spec = |edge, fit| ThumbSpec { edge, fit };
         let (full, thumb) = (
             ImageKey::full("photo.png"),
-            ImageKey::thumb("photo.png", 96),
+            ImageKey::thumb("photo.png", spec(96, ThumbFit::Cover)),
         );
         store.insert(full.clone(), pack(vec![1, 2, 3], 1, 1).expect("pack"));
         store.insert(thumb.clone(), pack(vec![9, 9, 9], 1, 1).expect("pack"));
@@ -1025,8 +1061,10 @@ mod tests {
         assert!(store.get(&full).is_some());
         assert!(store.contains(&thumb));
         assert!(store.get(&ImageKey::full("absent.png")).is_none());
-        // A thumbnail at another scale is another image.
-        assert!(!store.contains(&ImageKey::thumb("photo.png", 192)));
+        // A thumbnail at another scale, or made to meet its square another
+        // way, is another image.
+        assert!(!store.contains(&ImageKey::thumb("photo.png", spec(192, ThumbFit::Cover))));
+        assert!(!store.contains(&ImageKey::thumb("photo.png", spec(96, ThumbFit::Contain))));
 
         store.retain(|k| k.size == ImageSize::Full);
         assert_eq!(store.len(), 1);

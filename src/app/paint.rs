@@ -12,6 +12,7 @@ use crate::app::{Focus, State, ViewMode, FONT_BROWSE, FONT_LABEL, FONT_STATUS};
 use crate::explorer;
 use crate::files::{self, FsEntry};
 use crate::filter;
+use crate::grid;
 use crate::header::{Control, HeaderLayout};
 use crate::inspector::{self, Subject};
 use crate::notice::{Level, Notice};
@@ -27,10 +28,10 @@ use crate::render::display::{DisplayList, DrawCmd, RoundedCorners};
 use crate::render::image::ImageKey;
 use crate::sidebar::{Row, Section};
 use crate::theme::{
-    BACKGROUND, BUTTON_HOVER, CELL_BG, FOCUS_RING, GRID_CURSOR, GRID_SELECT, GRID_SELECT_IDLE,
-    ICON_DIR, ICON_FILE, ICON_IMAGE, NOTICE_ERROR, NOTICE_ERROR_BG, NOTICE_INFO, NOTICE_WARNING,
-    NOTICE_WARNING_BG, PANEL_BG, ROW_CURSOR, ROW_SELECT, ROW_SELECT_IDLE, SCROLLBAR, SIDEBAR_BG,
-    TEXT_DIM, TEXT_DISABLED, TEXT_FG,
+    BACKGROUND, BUTTON_HOVER, CHECKER_DARK, CHECKER_LIGHT, FOCUS_RING, GRID_CURSOR, GRID_SELECT,
+    GRID_SELECT_IDLE, ICON_DIR, ICON_FILE, ICON_IMAGE, NOTICE_ERROR, NOTICE_ERROR_BG, NOTICE_INFO,
+    NOTICE_WARNING, NOTICE_WARNING_BG, PANEL_BG, ROW_CURSOR, ROW_SELECT, ROW_SELECT_IDLE,
+    SCROLLBAR, SIDEBAR_BG, SURFACE, TEXT_DIM, TEXT_DISABLED, TEXT_FG,
 };
 use crate::unreadable::{Panel, Style};
 
@@ -38,6 +39,31 @@ use crate::unreadable::{Panel, Style};
 fn list_column(x: i32, w: i32, y: i32, h: i32) -> Rect {
     Rect { x, y, w, h }
 }
+
+/// A `width`-thick outline along the inside of `rect`.
+fn outline(list: &mut DisplayList, rect: Rect, width: i32, color: u32) {
+    let t = width.max(1);
+    for edge in [
+        Rect { h: t, ..rect },
+        Rect {
+            y: rect.y + rect.h - t,
+            h: t,
+            ..rect
+        },
+        Rect { w: t, ..rect },
+        Rect {
+            x: rect.x + rect.w - t,
+            w: t,
+            ..rect
+        },
+    ] {
+        list.push(DrawCmd::Fill { rect: edge, color });
+    }
+}
+
+/// The side of a square of the checkerboard behind a transparent picture, in
+/// logical pixels.
+const CHECKER_SQUARE: i32 = 8;
 
 /// The scrollbar's resting width, how far it sits from the edge, the width of the
 /// lane the pointer has to enter to wake it, and the shortest its thumb may get.
@@ -184,7 +210,7 @@ impl State {
             w: (img.width as f32 * scale).round() as i32,
             h: (img.height as f32 * scale).round() as i32,
         };
-        list.extend(self.image_cmd(rect, key));
+        self.paint_picture(list, rect, key, None);
     }
 
     /// What the framed viewer has around the picture: the sidebar as it was in
@@ -554,15 +580,9 @@ impl State {
         let shown = grid.cells_overlapping(self.rows.len(), 0.0, layout.content.h as f32);
 
         for row in shown {
-            let Some(tile) = grid.tile(row) else {
+            let Some(Rect { x, y, w, h }) = grid.cell_rect(row, ox, oy) else {
                 continue;
             };
-            // Whole pixels, each edge rounded, so neighbouring tiles keep their
-            // gap rather than meeting or overlapping by a pixel.
-            let x = ox + tile.x.round() as i32;
-            let y = oy + tile.y.round() as i32;
-            let w = (ox + (tile.x + tile.w).round() as i32 - x).max(1);
-            let h = (oy + (tile.y + tile.h).round() as i32 - y).max(1);
             if y + h < oy || y > oy + layout.content.h {
                 continue; // scrolled out of view
             }
@@ -571,20 +591,16 @@ impl State {
             };
             if let Some(color) = self.row_highlight(row, GRID_SELECT, GRID_SELECT_IDLE, GRID_CURSOR)
             {
-                list.push(DrawCmd::Fill {
-                    rect: Rect {
-                        x: x - ring,
-                        y: y - ring,
-                        w: w + 2 * ring,
-                        h: h + 2 * ring,
-                    },
-                    color,
-                });
+                // Around the cell rather than over it, so a picture filling the
+                // cell leaves the ring whole.
+                let around = Rect {
+                    x: x - ring,
+                    y: y - ring,
+                    w: w + 2 * ring,
+                    h: h + 2 * ring,
+                };
+                outline(list, around, ring, color);
             }
-            list.push(DrawCmd::Fill {
-                rect: Rect { x, y, w, h },
-                color: CELL_BG,
-            });
             // A picture shows its thumbnail once one has decoded; everything else
             // shows the icon its kind gets, drawn large in the middle of the cell.
             let thumb = self
@@ -592,21 +608,24 @@ impl State {
                 .and_then(|key| self.store.get(&key).map(|t| (key, t)));
             match thumb {
                 Some((key, t)) => {
-                    // A square cell shows a thumbnail at its own size; a
-                    // masonry tile is its picture's shape and is filled.
-                    let (tw, th) = (t.width.max(1) as f32, t.height.max(1) as f32);
-                    let fit = (w as f32 / tw).min(h as f32 / th);
-                    let scale = if masonry { fit } else { fit.min(1.0) };
-                    let (dw, dh) = ((tw * scale).round() as i32, (th * scale).round() as i32);
-                    list.extend(self.image_cmd(
-                        Rect {
+                    let cell = Rect { x, y, w, h };
+                    let (rect, crop) = if masonry {
+                        // A masonry tile is its picture's shape, and the
+                        // picture fills it.
+                        let (tw, th) = (t.width.max(1) as f32, t.height.max(1) as f32);
+                        let fit = (w as f32 / tw).min(h as f32 / th);
+                        let (dw, dh) = ((tw * fit).round() as i32, (th * fit).round() as i32);
+                        let fitted = Rect {
                             x: x + (w - dw) / 2,
                             y: y + (h - dh) / 2,
                             w: dw,
                             h: dh,
-                        },
-                        key,
-                    ));
+                        };
+                        (fitted, None)
+                    } else {
+                        (cell, Some(grid::cover_crop(cell, t.width, t.height)))
+                    };
+                    self.paint_picture(list, rect, key, crop);
                 }
                 None => {
                     let side = w.min(h).min(m.thumb) / 3;
@@ -653,7 +672,7 @@ impl State {
                 h: rule,
                 ..band
             },
-            color: CELL_BG,
+            color: SURFACE,
         });
         let size = self.font_px(FONT_LABEL);
         let metrics = self.fonts.metrics(size);
@@ -774,7 +793,7 @@ impl State {
         for row in &panel.actions {
             list.push(DrawCmd::RoundRect {
                 rect: row.cap,
-                color: CELL_BG,
+                color: SURFACE,
                 radius: self.scale().px(4),
                 corners: RoundedCorners::Both,
             });
@@ -861,7 +880,7 @@ impl State {
         let focused = self.focus == Focus::Filter;
         list.push(DrawCmd::RoundRect {
             rect: field,
-            color: CELL_BG,
+            color: SURFACE,
             radius: self.scale().px(4),
             corners: RoundedCorners::Both,
         });
@@ -1062,7 +1081,7 @@ impl State {
                 };
                 list.push(DrawCmd::Fill {
                     rect: track,
-                    color: CELL_BG,
+                    color: SURFACE,
                 });
                 let used = (track.w as f32 * fill.used()).round() as i32;
                 if used > 0 {
@@ -1133,7 +1152,7 @@ impl State {
         };
         list.push(DrawCmd::Fill {
             rect: well,
-            color: CELL_BG,
+            color: SURFACE,
         });
         let picture = match (&subject, self.mode) {
             (_, ViewMode::Viewer) => self
@@ -1154,15 +1173,13 @@ impl State {
                     (iw as f32 * fit).round() as i32,
                     (ih as f32 * fit).round() as i32,
                 );
-                list.extend(self.image_cmd(
-                    Rect {
-                        x: well.x + (well.w - w) / 2,
-                        y: well.y + (well.h - h) / 2,
-                        w,
-                        h,
-                    },
-                    key,
-                ));
+                let rect = Rect {
+                    x: well.x + (well.w - w) / 2,
+                    y: well.y + (well.h - h) / 2,
+                    w,
+                    h,
+                };
+                self.paint_picture(list, rect, key, None);
             }
             (_, Subject::One { entry, .. }) => {
                 let side = well.h / 3;
@@ -1313,7 +1330,7 @@ impl State {
                     w: rect.w - 2 * bar,
                     h: bar,
                 },
-                color: CELL_BG,
+                color: SURFACE,
             });
         }
     }
@@ -1347,40 +1364,33 @@ impl State {
         });
     }
 
-    /// An outline marking the filter field while it has the keyboard.
-    fn paint_focus_ring(&self, list: &mut DisplayList, rect: Rect) {
-        let t = self.scale().px(2).max(1);
-        for edge in [
-            Rect {
-                x: rect.x,
-                y: rect.y,
-                w: rect.w,
-                h: t,
-            },
-            Rect {
-                x: rect.x,
-                y: rect.y + rect.h - t,
-                w: rect.w,
-                h: t,
-            },
-            Rect {
-                x: rect.x,
-                y: rect.y,
-                w: t,
-                h: rect.h,
-            },
-            Rect {
-                x: rect.x + rect.w - t,
-                y: rect.y,
-                w: t,
-                h: rect.h,
-            },
-        ] {
-            list.push(DrawCmd::Fill {
-                rect: edge,
-                color: FOCUS_RING,
+    /// A picture from the store drawn into `rect`, or the `crop` of it, over a
+    /// checkerboard where it has transparent parts, so they read as transparent
+    /// rather than as whatever is behind. Nothing when the store does not hold
+    /// it.
+    fn paint_picture(&self, list: &mut DisplayList, rect: Rect, key: ImageKey, crop: Option<Rect>) {
+        let (Some(generation), Some(image)) = (self.store.generation(&key), self.store.get(&key))
+        else {
+            return;
+        };
+        if !image.opaque {
+            list.push(DrawCmd::Checker {
+                rect,
+                square: self.scale().px(CHECKER_SQUARE).max(1),
+                colors: [CHECKER_LIGHT, CHECKER_DARK],
             });
         }
+        list.push(DrawCmd::Image {
+            rect,
+            key,
+            generation,
+            crop,
+        });
+    }
+
+    /// An outline marking the filter field while it has the keyboard.
+    fn paint_focus_ring(&self, list: &mut DisplayList, rect: Rect) {
+        outline(list, rect, self.scale().px(2), FOCUS_RING);
     }
 
     /// A column's text, pushed against its right edge.
@@ -1749,7 +1759,7 @@ impl State {
         let field = layout.field;
         list.push(DrawCmd::RoundRect {
             rect: field,
-            color: CELL_BG,
+            color: SURFACE,
             radius: self.scale().px(4),
             corners: RoundedCorners::Both,
         });

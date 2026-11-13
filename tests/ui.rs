@@ -1108,7 +1108,7 @@ fn pictures_of_mixed_shapes_lay_out_in_masonry_and_g_changes_it() {
     assert_eq!(x_down, x0, "the same column: {path}");
     assert!(y_down > y0 + h0, "below it: {path}");
 
-    // G: square cells, where each picture is shown at its own size.
+    // G: square cells, each filled by its picture, landscape or portrait.
     rig.input.tap(key::G);
     rig.wait("square cells", |p| p.shape == "square:square" && p.idle());
     rig.drain(Duration::from_millis(300));
@@ -1117,7 +1117,7 @@ fn pictures_of_mixed_shapes_lay_out_in_masonry_and_g_changes_it() {
     let (_, _, w1, h1) = drawn_box(&shot, 1);
     assert_eq!(
         (w0, h0, w1, h1),
-        (96, 64, 48, 72),
+        (160, 160, 160, 160),
         "{}",
         shot.path.display()
     );
@@ -1170,6 +1170,117 @@ fn pictures_of_one_shape_stay_in_square_cells() {
     rig.wait("auto to settle on squares", |p| {
         p.shape == "auto:square" && p.idle()
     });
+    assert_quiet(&rig);
+}
+
+#[test]
+#[ignore = "needs a headless compositor and a GPU; run with `make test-ui`"]
+fn every_square_cell_is_filled_with_the_middle_of_its_picture() {
+    // A panorama in three bands, of which a cell shows only the middle one;
+    // a portrait; a picture smaller than a cell; a 16:9 screenshot.
+    let (left, right) = (colour_of(10), colour_of(11));
+    let mut rig = Rig::start("fill", GRID, |dir| {
+        let middle = colour_of(0);
+        write_bmp(&dir.join("picture-0000.bmp"), 480, 160, |x, _| match x {
+            0..160 => left,
+            160..320 => middle,
+            _ => right,
+        });
+        for (i, (w, h)) in [(1, (320, 480)), (2, (64, 48)), (3, (640, 360))] {
+            let colour = colour_of(i);
+            write_bmp(&dir.join(format!("picture-{i:04}.bmp")), w, h, |_, _| {
+                colour
+            });
+        }
+    });
+    rig.ready();
+    // Shapes this mixed would settle on masonry; G chooses square cells.
+    rig.input.tap(key::G);
+    rig.wait("square cells", |p| p.shape == "square:square" && p.idle());
+    rig.drain(Duration::from_millis(300));
+    let shot = rig.screenshot("fill");
+    let path = shot.path.display();
+    for i in 0..4 {
+        let (_, _, w, h) = drawn_box(&shot, i);
+        assert_eq!((w, h), (160, 160), "picture {i} fills its cell: {path}");
+    }
+    assert_eq!(
+        shot.count_near(left, 2),
+        0,
+        "the left band is cropped: {path}"
+    );
+    assert_eq!(
+        shot.count_near(right, 2),
+        0,
+        "the right band is cropped: {path}"
+    );
+    assert_quiet(&rig);
+}
+
+/// The checkerboard behind a picture's transparent parts, as drawn: the
+/// theme's `CHECKER_LIGHT` and `CHECKER_DARK`.
+const CHECKER: [[u8; 3]; 2] = [[0x2C, 0x2C, 0x30], [0x22, 0x22, 0x26]];
+
+/// A 64 x 48 GIF, its left half transparent and its right half `colour`.
+fn write_half_clear_gif(path: &Path, colour: [u8; 3]) {
+    let (w, h) = (64u16, 48u16);
+    let mut bytes = Vec::new();
+    {
+        let palette = [colour[0], colour[1], colour[2], 0, 0, 0];
+        let mut encoder = gif::Encoder::new(&mut bytes, w, h, &palette).expect("a GIF encoder");
+        let indices: Vec<u8> = (0..h)
+            .flat_map(|_| (0..w).map(|x| u8::from(x < w / 2)))
+            .collect();
+        let frame = gif::Frame {
+            width: w,
+            height: h,
+            transparent: Some(1),
+            buffer: indices.into(),
+            ..Default::default()
+        };
+        encoder.write_frame(&frame).expect("encode the frame");
+    }
+    std::fs::write(path, bytes).expect("write a fixture picture");
+}
+
+#[test]
+#[ignore = "needs a headless compositor and a GPU; run with `make test-ui`"]
+fn a_transparent_picture_shows_a_checkerboard_through_its_clear_half() {
+    let colour = colour_of(0);
+    let mut rig = Rig::start("checker", GRID, |dir| {
+        write_half_clear_gif(&dir.join("logo.gif"), colour);
+    });
+    rig.ready();
+    rig.drain(Duration::from_millis(300));
+
+    // In its cell: filled like any other picture, its middle 48 x 48 enlarged
+    // to 160 x 160, so its clear part is the left 80 x 160 of the cell, ten
+    // squares by twenty, half of them each grey. The colour runs to the cell's
+    // right edge; the few columns where the halves meet are a blend of both.
+    let shot = rig.screenshot("grid");
+    let path = shot.path.display();
+    let (x, y, w, h) = drawn_box(&shot, 0);
+    assert!(
+        (76..=80).contains(&w) && h == 160,
+        "the opaque part {w}x{h}: {path}"
+    );
+    let cell_x = x + w - 160;
+    for grey in CHECKER {
+        let n = shot.count_near_in((cell_x, y, 80, h), grey, 2);
+        assert!((6000..=6400).contains(&n), "{n} pixels of {grey:?}: {path}");
+    }
+
+    // In the viewer: at its own size, 32 x 48 clear, four squares by six.
+    rig.input.tap(key::ENTER);
+    rig.wait("the picture", |p| p.mode == "viewer" && p.shown == Some(0));
+    rig.drain(Duration::from_millis(300));
+    let shot = rig.screenshot("viewer");
+    let path = shot.path.display();
+    let (x, y, _, h) = drawn_box(&shot, 0);
+    for grey in CHECKER {
+        let n = shot.count_near_in((x - 32, y, 32, h), grey, 2);
+        assert!((700..=768).contains(&n), "{n} pixels of {grey:?}: {path}");
+    }
     assert_quiet(&rig);
 }
 
@@ -1547,7 +1658,7 @@ fn a_right_click_inside_the_selection_keeps_it_and_acts_on_the_row_clicked() {
 /// theme's `NOTICE_WARNING_BG` and `NOTICE_WARNING`.
 const WARNING_BAND: [u8; 3] = [0x33, 0x2A, 0x16];
 const WARNING_MARK: [u8; 3] = [0xE0, 0xA4, 0x3A];
-/// A pinned place's icon, and a key cap, as drawn: `ICON_IMAGE`, `CELL_BG`.
+/// A pinned place's icon, and a key cap, as drawn: `ICON_IMAGE`, `SURFACE`.
 const PIN_ICON: [u8; 3] = [0x79, 0xC0, 0x8A];
 const KEY_CAP: [u8; 3] = [0x26, 0x26, 0x2A];
 /// Where the sidebar and the content pane are on the output, for a 900 x 600
