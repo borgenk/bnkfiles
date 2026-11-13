@@ -61,7 +61,6 @@ impl State {
         let made_for = MasonryFor {
             width,
             column: m.column,
-            label: m.label,
             gap: m.gap,
             pad: m.pad,
             rows_rev: self.rows_rev,

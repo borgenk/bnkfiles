@@ -563,7 +563,7 @@ impl State {
             let y = oy + tile.y.round() as i32;
             let w = (ox + (tile.x + tile.w).round() as i32 - x).max(1);
             let h = (oy + (tile.y + tile.h).round() as i32 - y).max(1);
-            if y + h + m.label < oy || y > oy + layout.content.h {
+            if y + h < oy || y > oy + layout.content.h {
                 continue; // scrolled out of view
             }
             let Some(entry) = self.row_entry(row) else {
@@ -622,29 +622,6 @@ impl State {
                     );
                 }
             }
-            // The name under the cell, elided to the cell's width.
-            let size = self.font_px(FONT_LABEL);
-            let metrics = self.fonts.metrics(size);
-            let label =
-                explorer::truncate_middle(&entry.name, w, &|text| self.text_width(size, text));
-            list.push(DrawCmd::Text {
-                bounds: Rect {
-                    x,
-                    y: y + h,
-                    w,
-                    // The band the grid reserved for it, not the font's own line
-                    // height: the two must agree or captions collide.
-                    h: m.label,
-                },
-                x,
-                baseline: y + h + metrics.baseline,
-                face: FaceKey {
-                    size,
-                    style: FontStyle::Regular,
-                },
-                color: if entry.is_dir() { TEXT_DIM } else { TEXT_FG },
-                text: label,
-            });
         }
 
         self.paint_explorer_message(list, layout);

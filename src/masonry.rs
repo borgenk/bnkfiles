@@ -100,9 +100,7 @@ pub struct Metrics {
     /// The narrowest a column may be: as many columns as fit at this width,
     /// widened to fill the viewport.
     pub column: i32,
-    /// The caption line under each tile.
-    pub label: i32,
-    /// Between columns, and between a caption and the tile under it.
+    /// Between columns, and between a tile and the one under it.
     pub gap: i32,
     /// Between the tiles and the edge of the viewport.
     pub pad: i32,
@@ -132,7 +130,6 @@ pub struct Masonry {
     /// Each column's entries, top to bottom (and so in ascending order).
     columns: Vec<Vec<usize>>,
     width: f32,
-    label: f32,
     gap: f32,
     pad: f32,
     /// The tallest picture, which bounds how far above a point a tile that
@@ -148,7 +145,6 @@ impl Masonry {
     pub fn build(ratios: &[f32], width: i32, m: Metrics) -> Masonry {
         let pad = m.pad as f32;
         let gap = m.gap as f32;
-        let label = m.label as f32;
         let avail = (width - 2 * m.pad).max(1) as f32;
         let min_column = m.column.max(1) as f32;
         let count = (((avail + gap) / (min_column + gap)).floor() as usize).max(1);
@@ -177,7 +173,7 @@ impl Masonry {
                 list.push(i);
             }
             if let Some(height) = heights.get_mut(column) {
-                *height = y + h + label + gap;
+                *height = y + h + gap;
             }
             tallest = tallest.max(h);
         }
@@ -190,7 +186,6 @@ impl Masonry {
             placed,
             columns,
             width: column_w,
-            label,
             gap,
             pad,
             tallest,
@@ -226,12 +221,11 @@ impl Masonry {
         start..end.max(start)
     }
 
-    /// The entries any part of which, caption included, may lie between
-    /// `top` and `bottom`: every one that does, and a few just above that are
-    /// shorter than the tallest and do not.
+    /// The entries any part of which may lie between `top` and `bottom`:
+    /// every one that does, and a few just above that are shorter than the
+    /// tallest and do not.
     pub fn overlapping(&self, top: f32, bottom: f32) -> Range<usize> {
-        let reach = self.tallest + self.label;
-        let start = self.placed.partition_point(|p| p.y + reach <= top);
+        let start = self.placed.partition_point(|p| p.y + self.tallest <= top);
         let end = self.placed.partition_point(|p| p.y < bottom);
         start..end.max(start)
     }
@@ -245,7 +239,7 @@ impl Masonry {
         (c < self.columns.len() && px < self.column_x(c) + self.width).then_some(c)
     }
 
-    /// The entry whose tile or caption is at `(px, py)`, if one is.
+    /// The entry whose tile is at `(px, py)`, if one is.
     pub fn hit(&self, px: f32, py: f32) -> Option<usize> {
         let list = self.columns.get(self.column_at(px)?)?;
         let at = list
@@ -253,7 +247,7 @@ impl Masonry {
             .checked_sub(1)?;
         let i = *list.get(at)?;
         let p = self.placed.get(i)?;
-        (py < p.y + p.h + self.label).then_some(i)
+        (py < p.y + p.h).then_some(i)
     }
 
     /// Entry `i`'s place in its column: the column's list and where in it.
@@ -315,10 +309,9 @@ impl Masonry {
     }
 
     /// The typical distance from one tile's top to the next one down a
-    /// column: a 4:3 picture, its caption and the gap. What a page of rows is
-    /// counted in.
+    /// column: a 4:3 picture and the gap. What a page of rows is counted in.
     pub fn pitch(&self) -> f32 {
-        self.width * 0.75 + self.label + self.gap
+        self.width * 0.75 + self.gap
     }
 }
 
@@ -329,7 +322,6 @@ mod tests {
     fn metrics() -> Metrics {
         Metrics {
             column: 100,
-            label: 20,
             gap: 10,
             pad: 10,
         }
@@ -365,12 +357,12 @@ mod tests {
             "the first row along the top"
         );
         assert_eq!(d.x, b.x, "under the shortest column");
+        assert_eq!(d.y, b.y + b.h + 10.0, "below it and the gap");
         assert_eq!(
-            d.y,
-            b.y + b.h + 20.0 + 10.0,
-            "below its caption and the gap"
+            m.content,
+            a.y + a.h + 10.0,
+            "the tallest column and the pad"
         );
-        assert_eq!(m.content, a.y + a.h + 20.0 + 10.0, "the tallest column");
     }
 
     #[test]
@@ -408,17 +400,14 @@ mod tests {
     }
 
     #[test]
-    fn a_click_lands_on_the_tile_or_caption_it_is_drawn_on() {
+    fn a_click_lands_on_the_tile_it_is_drawn_on() {
         let ratios = [1.5, 0.67, 1.0, 1.5, 0.8, 1.2, 1.78, 0.5, 2.0];
         let m = Masonry::build(&ratios, 450, metrics());
         for i in 0..m.len() {
             let t = m.tile(i).unwrap();
             assert_eq!(m.hit(t.x + 1.0, t.y + 1.0), Some(i));
-            assert_eq!(
-                m.hit(t.x + t.w - 1.0, t.y + t.h + 19.0),
-                Some(i),
-                "the caption"
-            );
+            assert_eq!(m.hit(t.x + t.w - 1.0, t.y + t.h - 1.0), Some(i));
+            assert_eq!(m.hit(t.x + 1.0, t.y + t.h), None, "the gap below");
             assert_eq!(m.hit(t.x + t.w + 2.0, t.y + 5.0).filter(|&j| j == i), None);
             assert_eq!(m.hit(t.x + 1.0, t.y + t.h + 25.0).filter(|&j| j == i), None);
         }
@@ -482,7 +471,7 @@ mod tests {
             for i in 0..m.len() {
                 let t = m.tile(i).unwrap();
                 assert_eq!(between.contains(&i), t.y > top && t.y < bottom, "{i}");
-                if t.y < bottom && t.y + t.h + 20.0 > top {
+                if t.y < bottom && t.y + t.h > top {
                     assert!(overlapping.contains(&i), "{i} is on screen");
                 }
             }

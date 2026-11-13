@@ -184,7 +184,6 @@ pub fn gpu_probe() -> Result<()> {
 struct MasonryFor {
     width: i32,
     column: i32,
-    label: i32,
     gap: i32,
     pad: i32,
     rows_rev: u64,
@@ -1160,11 +1159,9 @@ impl State {
         )
     }
 
-    /// The grid's box model, sized to the font its cell captions are drawn in so a
-    /// row leaves room for its own labels rather than for the row below's.
+    /// The grid's box model at the current display scale.
     fn grid_metrics(&self) -> grid::Metrics {
-        let label = self.fonts.metrics(self.font_px(FONT_LABEL)).line_height;
-        grid::Metrics::new(self.scale(), label)
+        grid::Metrics::new(self.scale())
     }
 
     /// The thumbnail grid, laid out inside the explorer's content region.
