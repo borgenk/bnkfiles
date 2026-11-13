@@ -951,6 +951,19 @@ fn the_inspector_shows_the_picture_under_the_cursor_and_the_folder_without_one()
         "the preview should show the picture under the cursor: {}",
         on.path.display()
     );
+    // The sidebar and the inspector leave a band as tall as the header clear
+    // across their tops, so their contents start level with the list's.
+    for band in [
+        ((1280 - 900) / 2, 73, 190, 44),
+        ((1280 - 900) / 2 + 900 - 280, 73, 280, 44),
+    ] {
+        assert_eq!(
+            on.count_near_in(band, SIDEBAR_BG, 0),
+            band.2 * band.3,
+            "the band {band:?} should be clear: {}",
+            on.path.display()
+        );
+    }
 
     // It follows the cursor.
     rig.input.tap(key::DOWN);
@@ -1401,9 +1414,10 @@ fn the_sidebar_folds_its_sections_and_remembers_a_collection() {
     rig.screenshot("folded");
 
     // A click on the first row, the Places header, folds Home and
-    // Filesystem away (the rig inherits HOME, so both are there).
+    // Filesystem away (the rig inherits HOME, so both are there). The rows
+    // start below a band as tall as the header.
     let x = (1280 - 900) / 2 + 40;
-    rig.input.click(x, 73 + 8 + 10, rig::OUTPUT);
+    rig.input.click(x, 73 + 44 + 8 + 10, rig::OUTPUT);
     rig.wait("places folded", |p| p.places == folded.places - 2);
     rig.screenshot("both-folded");
 

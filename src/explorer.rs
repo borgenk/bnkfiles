@@ -100,8 +100,9 @@ impl Columns {
 /// Where the rows and columns land for one set of regions, entry count, and
 /// scroll offset.
 pub struct ExplorerLayout {
-    /// The places sidebar. Width zero when it is not shown.
-    pub sidebar: Rect,
+    /// The sidebar below its top band, where the places are. Width zero when
+    /// the sidebar is not shown.
+    pub places: Rect,
     /// The detail list's column headings, a band at the top of the content
     /// region that stays put while the rows scroll. Zero tall when there is
     /// none, as in the grid.
@@ -147,7 +148,7 @@ impl ExplorerLayout {
         let content_height = 2 * pad + count as i32 * row;
         let max_scroll = (content_height - content.h).max(0) as f32;
         Self {
-            sidebar: regions.sidebar,
+            places: regions.sidebar_body(),
             heading,
             content,
             row,
@@ -213,15 +214,15 @@ impl ExplorerLayout {
     /// Top of sidebar row `i`. The sidebar does not scroll: it holds a handful of
     /// places, and one that does not fit is one the window is too short for.
     pub fn place_y(&self, i: usize) -> i32 {
-        self.sidebar.y + self.pad + i as i32 * self.row
+        self.places.y + self.pad + i as i32 * self.row
     }
 
     /// The sidebar place at window point `(px, py)`, if it lands on one.
     pub fn place_at(&self, count: usize, px: f32, py: f32) -> Option<usize> {
-        if self.sidebar.w == 0 || !contains(self.sidebar, px, py) {
+        if self.places.w == 0 || !contains(self.places, px, py) {
             return None;
         }
-        let rel = py - (self.sidebar.y + self.pad) as f32;
+        let rel = py - (self.places.y + self.pad) as f32;
         if rel < 0.0 {
             return None;
         }
@@ -561,10 +562,19 @@ mod tests {
     #[test]
     fn the_sidebar_hit_test_ignores_the_list_and_vice_versa() {
         let l = layout(1000, 600, 10, 0.0);
+        // The places start below a band as tall as the header, level with the
+        // list's first row, and a click in that band is on no place.
+        assert_eq!(l.place_y(0), HEADER_H + ROW_PAD);
+        assert_eq!(l.place_y(0) as f32, l.row_y(0));
+        assert_eq!(l.place_at(5, 40.0, 2.0), None, "in the top band");
+        assert_eq!(
+            l.place_at(5, 40.0, (HEADER_H + ROW_PAD - 1) as f32),
+            None,
+            "above the first place"
+        );
         let y = l.place_y(1) as f32 + 2.0;
         assert_eq!(l.place_at(5, 40.0, y), Some(1));
         assert_eq!(l.place_at(5, (SIDEBAR_W + 40) as f32, y), None);
-        assert_eq!(l.place_at(5, 40.0, 2.0), None, "above the first place");
         assert_eq!(l.place_at(1, 40.0, y), None, "past the last place");
         assert_eq!(l.place_at(5, 40.0, 590.0), None, "the status bar");
         // With no sidebar there is nothing to hit at all.

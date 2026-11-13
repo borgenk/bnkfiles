@@ -24,6 +24,7 @@ use crate::platform::geom::Rect;
 use crate::platform::pixel;
 use crate::platform::scroll;
 use crate::prompt::{ConflictChoice, Prompt};
+use crate::regions::Regions;
 use crate::render::display::{DisplayList, DrawCmd, RoundedCorners};
 use crate::render::image::ImageKey;
 use crate::sidebar::{Row, Section};
@@ -222,7 +223,7 @@ impl State {
         }
         self.paint_sidebar(list, &self.explorer_layout());
         self.paint_viewer_header(list, regions.header);
-        self.paint_inspector(list, regions.inspector);
+        self.paint_inspector(list, &regions);
     }
 
     /// The viewer's header: its buttons, and between them where the picture
@@ -441,8 +442,9 @@ impl State {
                 self.paint_headings(list, &layout);
             }
         }
-        self.paint_header(list, self.regions().header);
-        self.paint_inspector(list, self.regions().inspector);
+        let regions = self.regions();
+        self.paint_header(list, regions.header);
+        self.paint_inspector(list, &regions);
     }
 
     /// The detail list: an icon, a name, and the size and modified columns when the
@@ -973,11 +975,11 @@ impl State {
     /// The places sidebar: its sections, their places, and how full each
     /// volume is.
     fn paint_sidebar(&self, list: &mut DisplayList, layout: &explorer::ExplorerLayout) {
-        if layout.sidebar.w == 0 {
+        if layout.places.w == 0 {
             return;
         }
         list.push(DrawCmd::Fill {
-            rect: layout.sidebar,
+            rect: self.regions().sidebar,
             color: SIDEBAR_BG,
         });
         let size = self.font_px(FONT_BROWSE);
@@ -988,13 +990,13 @@ impl State {
 
         for (i, row) in self.sidebar_rows().into_iter().enumerate() {
             let y = layout.place_y(i);
-            if y + layout.row > layout.sidebar.y + layout.sidebar.h {
+            if y + layout.row > layout.places.y + layout.places.h {
                 break; // the window is too short for the rest
             }
             let band = Rect {
-                x: layout.sidebar.x,
+                x: layout.places.x,
                 y,
-                w: layout.sidebar.w,
+                w: layout.places.w,
                 h: layout.row,
             };
             let place = match row {
@@ -1023,7 +1025,7 @@ impl State {
                 });
             }
             let icon = Rect {
-                x: layout.sidebar.x + pad,
+                x: layout.places.x + pad,
                 y: y + (layout.row - icon_w) / 2,
                 w: icon_w,
                 h: icon_w,
@@ -1046,7 +1048,7 @@ impl State {
                 corners: RoundedCorners::Both,
             });
             let text_x = icon.x + icon_w + self.scale().px(explorer::GAP);
-            let width = (layout.sidebar.x + layout.sidebar.w - pad - text_x).max(1);
+            let width = (layout.places.x + layout.places.w - pad - text_x).max(1);
             let label =
                 explorer::truncate_middle(&place.name, width, &|text| self.text_width(size, text));
             list.push(DrawCmd::Text {
@@ -1126,27 +1128,29 @@ impl State {
         }
     }
 
-    /// The inspector: a preview with a kind badge, the name, then the
-    /// properties, top to bottom. Everything in it is already in memory.
-    fn paint_inspector(&self, list: &mut DisplayList, panel: Rect) {
-        if panel.w == 0 {
+    /// The inspector: below its top band, a preview with a kind badge, the
+    /// name, then the properties, top to bottom. Everything in it is already
+    /// in memory.
+    fn paint_inspector(&self, list: &mut DisplayList, regions: &Regions) {
+        if regions.inspector.w == 0 {
             return;
         }
         list.push(DrawCmd::Fill {
-            rect: panel,
+            rect: regions.inspector,
             color: SIDEBAR_BG,
         });
+        let body = regions.inspector_body();
         let scale = self.scale();
         let pad = scale.px(16);
-        let inner_w = (panel.w - 2 * pad).max(1);
+        let inner_w = (body.w - 2 * pad).max(1);
         let subject = self.inspector_subject();
         let local = |secs: i64| secs + crate::localtime::local_offset(secs);
         let description = inspector::describe(&subject, &local);
 
         // The preview: a 4:3 well, the picture fitted inside it.
         let well = Rect {
-            x: panel.x + pad,
-            y: panel.y + pad,
+            x: body.x + pad,
+            y: body.y + pad,
             w: inner_w,
             h: inner_w * 3 / 4,
         };
@@ -1261,7 +1265,7 @@ impl State {
                 text: explorer::truncate_middle(text, w, &|t| self.text_width(size, t)),
             });
         };
-        let bottom = panel.y + panel.h;
+        let bottom = body.y + body.h;
         if y + metrics.line_height <= bottom {
             line(
                 list,
