@@ -29,10 +29,11 @@ use crate::render::display::{DisplayList, DrawCmd, RoundedCorners};
 use crate::render::image::ImageKey;
 use crate::sidebar::{Row, Section};
 use crate::theme::{
-    BACKGROUND, BUTTON_HOVER, CHECKER_DARK, CHECKER_LIGHT, FOCUS_RING, GRID_CURSOR, GRID_SELECT,
-    GRID_SELECT_IDLE, ICON_DIR, ICON_FILE, ICON_IMAGE, NOTICE_ERROR, NOTICE_ERROR_BG, NOTICE_INFO,
-    NOTICE_WARNING, NOTICE_WARNING_BG, PANEL_BG, ROW_CURSOR, ROW_SELECT, ROW_SELECT_IDLE,
-    SCROLLBAR, SIDEBAR_BG, SURFACE, TEXT_DIM, TEXT_DISABLED, TEXT_FG,
+    BUTTON_HOVER, CHECKER_DARK, CHECKER_LIGHT, CONTENT_BG, FOCUS_RING, GRID_CURSOR, GRID_SELECT,
+    GRID_SELECT_IDLE, HEADER_BG, ICON_DIR, ICON_FILE, ICON_IMAGE, INSPECTOR_BG, INSPECTOR_TOP_BG,
+    NOTICE_ERROR, NOTICE_ERROR_BG, NOTICE_INFO, NOTICE_WARNING, NOTICE_WARNING_BG, OVERLAY_BG,
+    ROW_CURSOR, ROW_SELECT, ROW_SELECT_IDLE, SCROLLBAR, SIDEBAR_BG, SIDEBAR_TOP_BG, STATUS_BG,
+    SURFACE, TEXT_DIM, TEXT_DISABLED, TEXT_FG,
 };
 use crate::unreadable::{Panel, Style};
 
@@ -150,7 +151,7 @@ impl State {
         let (w, h) = (self.width as i32, self.height as i32);
         let mut list: DisplayList = vec![DrawCmd::Fill {
             rect: Rect { x: 0, y: 0, w, h },
-            color: BACKGROUND,
+            color: CONTENT_BG,
         }];
 
         match self.mode {
@@ -231,7 +232,7 @@ impl State {
     fn paint_viewer_header(&self, list: &mut DisplayList, header: Rect) {
         list.push(DrawCmd::Fill {
             rect: header,
-            color: PANEL_BG,
+            color: HEADER_BG,
         });
         let layout = self.header_layout();
         self.paint_controls(list, &layout);
@@ -665,7 +666,7 @@ impl State {
         }
         list.push(DrawCmd::Fill {
             rect: band,
-            color: BACKGROUND,
+            color: CONTENT_BG,
         });
         let rule = self.scale().px(1).max(1);
         list.push(DrawCmd::Fill {
@@ -813,7 +814,7 @@ impl State {
         }
         list.push(DrawCmd::Fill {
             rect: header,
-            color: PANEL_BG,
+            color: HEADER_BG,
         });
         let layout = self.header_layout();
         self.paint_controls(list, &layout);
@@ -978,8 +979,13 @@ impl State {
         if layout.places.w == 0 {
             return;
         }
+        let regions = self.regions();
         list.push(DrawCmd::Fill {
-            rect: self.regions().sidebar,
+            rect: regions.sidebar_top(),
+            color: SIDEBAR_TOP_BG,
+        });
+        list.push(DrawCmd::Fill {
+            rect: regions.sidebar_body(),
             color: SIDEBAR_BG,
         });
         let size = self.font_px(FONT_BROWSE);
@@ -1136,10 +1142,14 @@ impl State {
             return;
         }
         list.push(DrawCmd::Fill {
-            rect: regions.inspector,
-            color: SIDEBAR_BG,
+            rect: regions.inspector_top(),
+            color: INSPECTOR_TOP_BG,
         });
         let body = regions.inspector_body();
+        list.push(DrawCmd::Fill {
+            rect: body,
+            color: INSPECTOR_BG,
+        });
         let scale = self.scale();
         let pad = scale.px(16);
         let inner_w = (body.w - 2 * pad).max(1);
@@ -1229,7 +1239,7 @@ impl State {
             };
             list.push(DrawCmd::RoundRect {
                 rect,
-                color: PANEL_BG,
+                color: OVERLAY_BG,
                 radius: scale.px(3),
                 corners: RoundedCorners::Both,
             });
@@ -1429,7 +1439,7 @@ impl State {
         let (y, bar_h) = (status.y, status.h);
         list.push(DrawCmd::Fill {
             rect: status,
-            color: PANEL_BG,
+            color: STATUS_BG,
         });
 
         // A running job outranks both: it is the thing changing the disk, and how
@@ -1529,7 +1539,7 @@ impl State {
     /// error, with a mark in the level's colour before the text.
     fn paint_notice(&self, list: &mut DisplayList, notice: &Notice, bar: Rect) {
         let (mark, band) = match notice.level {
-            Level::Info => (NOTICE_INFO, PANEL_BG),
+            Level::Info => (NOTICE_INFO, STATUS_BG),
             Level::Warning => (NOTICE_WARNING, NOTICE_WARNING_BG),
             Level::Error => (NOTICE_ERROR, NOTICE_ERROR_BG),
         };
@@ -1603,7 +1613,7 @@ impl State {
         let ph = HELP_LINES.len() as i32 * metrics.line_height + 2 * pad;
         let px = ((self.width as i32 - pw) / 2).max(0);
         let py = ((self.height as i32 - ph) / 2).max(0);
-        self.paint_panel(
+        self.paint_overlay(
             list,
             Rect {
                 x: px,
@@ -1698,7 +1708,7 @@ impl State {
         let ph = lines.len() as i32 * metrics.line_height + 2 * pad;
         let px = ((self.width as i32 - pw) / 2).max(0);
         let py = ((self.height as i32 - ph) / 2).max(0);
-        self.paint_panel(
+        self.paint_overlay(
             list,
             Rect {
                 x: px,
@@ -1749,7 +1759,7 @@ impl State {
         let (Some(menu), Some(layout)) = (self.menu.as_ref(), self.menu_layout()) else {
             return;
         };
-        self.paint_panel(list, layout.panel);
+        self.paint_overlay(list, layout.panel);
         let size = self.font_px(FONT_STATUS);
         let metrics = self.fonts.metrics(size);
         let pad = self.scale().px(8);
@@ -1904,7 +1914,7 @@ impl State {
             .fold(0, i32::max);
         let pw = widest + 2 * pad;
         let ph = lines.len() as i32 * metrics.line_height + 2 * pad;
-        self.paint_panel(
+        self.paint_overlay(
             list,
             Rect {
                 x: 0,
@@ -1935,10 +1945,10 @@ impl State {
         }
     }
 
-    fn paint_panel(&self, list: &mut DisplayList, rect: Rect) {
+    fn paint_overlay(&self, list: &mut DisplayList, rect: Rect) {
         list.push(DrawCmd::Fill {
             rect,
-            color: PANEL_BG,
+            color: OVERLAY_BG,
         });
     }
 
@@ -1972,7 +1982,7 @@ impl State {
         // The display list draws only opaque fills, so a translucent bar blends
         // itself against the surface it is known to sit on, and its fade is that
         // blend falling back to the background.
-        let color = pixel::tint(BACKGROUND, SCROLLBAR, lit * 0.85);
+        let color = pixel::tint(CONTENT_BG, SCROLLBAR, lit * 0.85);
         list.push(DrawCmd::Fill {
             rect: Rect {
                 x: track.x + (track.w - w),

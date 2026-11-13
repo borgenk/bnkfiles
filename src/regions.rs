@@ -17,9 +17,9 @@
 //!
 //! The header belongs to the content column, not to the window: it sits over
 //! the content, and the sidebar and the inspector run the full height beside
-//! both. Each of them leaves a band as tall as the header clear across its
-//! top, so every column's contents start at the same height. The status bar
-//! is the only full-width band.
+//! both. Each of them has a band as tall as the header across its top, with
+//! nothing in it, so every column's contents start at the same height. The
+//! status bar is the only full-width band.
 //!
 //! A narrow window drops the inspector first, as soon as taking it would leave
 //! the content column narrower than it is when the sidebar itself drops; the
@@ -128,25 +128,41 @@ impl Regions {
         }
     }
 
+    /// The band across the sidebar's top, level with the header.
+    pub fn sidebar_top(&self) -> Rect {
+        self.split(self.sidebar).0
+    }
+
     /// Where the sidebar's places go: the sidebar below its top band.
     pub fn sidebar_body(&self) -> Rect {
-        self.below_header(self.sidebar)
+        self.split(self.sidebar).1
+    }
+
+    /// The band across the inspector's top, level with the header.
+    pub fn inspector_top(&self) -> Rect {
+        self.split(self.inspector).0
     }
 
     /// Where the inspector's preview and properties go: the inspector below
     /// its top band.
     pub fn inspector_body(&self) -> Rect {
-        self.below_header(self.inspector)
+        self.split(self.inspector).1
     }
 
-    /// A full-height panel less a band across its top as tall as the header.
-    /// The header always leaves the body a pixel, so the panel does too.
-    fn below_header(&self, panel: Rect) -> Rect {
-        Rect {
+    /// A full-height panel cut into a band across its top as tall as the
+    /// header, and the body below it. The header always leaves the content a
+    /// pixel, so the body keeps one too.
+    fn split(&self, panel: Rect) -> (Rect, Rect) {
+        let top = Rect {
+            h: self.header.h,
+            ..panel
+        };
+        let body = Rect {
             y: panel.y + self.header.h,
             h: panel.h - self.header.h,
             ..panel
-        }
+        };
+        (top, body)
     }
 }
 
@@ -248,24 +264,34 @@ mod tests {
 
     #[test]
     fn the_side_panels_start_their_contents_level_with_the_content() {
-        // The band each side panel keeps clear is the header's own height,
+        // The band across each side panel's top is the header's own height,
         // rounded as the header is at every scale, and it shrinks with the
-        // header in a window shorter than its chrome.
+        // header in a window shorter than its chrome. Band and body together
+        // are the panel.
         for factor in [120, 150, 180, 240] {
             let scale = Scale::from_120(factor);
             for h in [50, 600, 1400] {
                 let r = Regions::new(scale, 3440, h, 30, ALL);
-                for (panel, body) in [
-                    (r.sidebar, r.sidebar_body()),
-                    (r.inspector, r.inspector_body()),
+                for (panel, top, body) in [
+                    (r.sidebar, r.sidebar_top(), r.sidebar_body()),
+                    (r.inspector, r.inspector_top(), r.inspector_body()),
                 ] {
                     assert!(panel.w > 0, "both panels shown at {factor}/{h}");
+                    let at = format!("at {factor}/120, {h} tall");
+                    assert_eq!(
+                        top,
+                        Rect {
+                            h: r.header.h,
+                            ..panel
+                        },
+                        "{at}"
+                    );
                     let level = Rect {
                         y: r.content.y,
                         h: r.content.h,
                         ..panel
                     };
-                    assert_eq!(body, level, "at {factor}/120, {h} tall");
+                    assert_eq!(body, level, "{at}");
                 }
             }
         }

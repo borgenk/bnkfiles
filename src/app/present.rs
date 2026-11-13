@@ -31,7 +31,7 @@ use crate::platform::wire::{Arg, Reader};
 use crate::render::display::{self, DisplayList, DrawCmd};
 use crate::render::gpu;
 use crate::render::vulkan;
-use crate::theme::{BACKGROUND, GLYPH_GAMMA};
+use crate::theme::{CONTENT_BG, GLYPH_GAMMA};
 
 /// How many swap buffers the surface cycles through.
 const SWAP_BUFFERS: usize = 2;
@@ -1124,13 +1124,13 @@ impl State {
                         img,
                         &frame,
                         &self.store,
-                        color_f32(BACKGROUND),
+                        color_f32(CONTENT_BG),
                         GLYPH_GAMMA,
                         release_wait,
                     )?
                 }
                 None => {
-                    gpu.render_list(img, &frame, &self.store, color_f32(BACKGROUND), GLYPH_GAMMA)?;
+                    gpu.render_list(img, &frame, &self.store, color_f32(CONTENT_BG), GLYPH_GAMMA)?;
                     None
                 }
             };
@@ -1452,7 +1452,7 @@ mod tests {
     use crate::render::display::{damage, DrawCmd};
     use crate::render::gpu::TextureKey;
     use crate::render::image::ImageKey;
-    use crate::theme::BACKGROUND;
+    use crate::theme::CONTENT_BG;
 
     /// Explicit-sync state on this machine's first render node, or `None`,
     /// after saying why, where `test` cannot run: no render node, or a kernel
@@ -1694,7 +1694,7 @@ mod tests {
             0x00ff_ffff,
             0x0080_8080,
             0x0012_3456,
-            BACKGROUND,
+            CONTENT_BG,
         ] {
             let lin = color_f32(color);
             let enc = |c: f32| (linear_to_srgb(c) * 255.0).round() as u32;

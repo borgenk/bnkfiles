@@ -597,11 +597,16 @@ fn panorama_bounds(shot: &rig::Shot) -> (usize, usize, usize, usize) {
     (lx, ly, rx + rw - lx, lh)
 }
 
-/// The header, the status bar and the overlays' background.
-const PANEL_BG: [u8; 3] = [0x14, 0x14, 0x17];
+/// The panels' background: the content, the sidebar, the header, the
+/// inspector and the status bar are all drawn in it.
+const PANEL_BG: [u8; 3] = [0x18, 0x18, 0x1b];
 
-/// The sidebar's own background, which nothing else in the window is drawn in.
-const SIDEBAR_BG: [u8; 3] = [0x18, 0x18, 0x1b];
+/// The icon of a place the machine has, Home or Filesystem: `ICON_DIR`.
+const PLACE_ICON: [u8; 3] = [0x6E, 0x9B, 0xD8];
+
+/// Where a 900 x 600 window centred on the output has its sidebar, below the
+/// title bar and above the status bar.
+const SIDEBAR_COLUMN: (usize, usize, usize, usize) = ((1280 - 900) / 2, 73, 190, 560);
 
 /// Whether the pixel at `(x, y)` is within `tolerance` of `colour`.
 fn pixel_is(shot: &rig::Shot, x: usize, y: usize, colour: [u8; 3]) -> bool {
@@ -619,8 +624,8 @@ fn assert_framed(shot: &rig::Shot, bare_y: Option<usize>) -> (usize, usize, usiz
     assert_eq!(w, 900 - 190, "the picture fits the content column: {at}");
     assert_eq!(x, (1280 - 900) / 2 + 190, "beside the sidebar: {at}");
     assert!(
-        shot.count_near(SIDEBAR_BG, 0) > 10_000,
-        "the sidebar is drawn: {at}"
+        shot.count_near_in(SIDEBAR_COLUMN, PLACE_ICON, 2) > 100,
+        "the sidebar's places are drawn: {at}"
     );
     // The header is 44 high and the picture is centred in the canvas below
     // it, so against the bare viewer its centre drops by half of that.
@@ -652,14 +657,15 @@ fn a_picture_named_on_the_command_line_opens_bare() {
         shot.path.display()
     );
     assert_eq!(h, 300);
+    // Above the picture the canvas is bare to the top of the window: no
+    // header's buttons, no sidebar's places.
+    let above = ((1280 - 900) / 2, 73, 900, bare_y - 73);
     assert_eq!(
-        shot.count_near(SIDEBAR_BG, 0),
-        0,
-        "the bare viewer has no sidebar: {}",
+        shot.count_near_in(above, PANEL_BG, 0),
+        above.2 * above.3,
+        "the bare viewer has no header and no sidebar: {}",
         shot.path.display()
     );
-    // The panel colour is the status bar's alone in the bare viewer.
-    let status_area = shot.count_near(PANEL_BG, 0);
 
     // B frames it, and B again takes the frame away.
     rig.input.tap(key::B);
@@ -667,8 +673,11 @@ fn a_picture_named_on_the_command_line_opens_bare() {
     rig.drain(Duration::from_millis(200));
     let framed = rig.screenshot("framed");
     assert_framed(&framed, Some(bare_y));
+    // Its header holds buttons and the picture's name where the bare viewer
+    // has nothing.
+    let header = ((1280 - 900) / 2 + 190, 73, 900 - 190, 44);
     assert!(
-        framed.count_near(PANEL_BG, 0) >= status_area + 600 * 40,
+        header.2 * header.3 - framed.count_near_in(header, PANEL_BG, 0) > 200,
         "the framed viewer has a header the bare one has not: {}",
         framed.path.display()
     );
@@ -958,7 +967,7 @@ fn the_inspector_shows_the_picture_under_the_cursor_and_the_folder_without_one()
         ((1280 - 900) / 2 + 900 - 280, 73, 280, 44),
     ] {
         assert_eq!(
-            on.count_near_in(band, SIDEBAR_BG, 0),
+            on.count_near_in(band, PANEL_BG, 0),
             band.2 * band.3,
             "the band {band:?} should be clear: {}",
             on.path.display()

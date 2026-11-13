@@ -6,19 +6,30 @@
 //! *logical* pixels, scaled to device pixels through `platform::geom::Scale`, so
 //! the chrome is the same physical size on a 100% and a 200% display.
 
-/// The window background: what surrounds an image that does not fill the window,
-/// and what a transparent pixel of one composites over.
-pub const BACKGROUND: u32 = 0x001c_1c1f;
+/// The window's panels, each with its own colour. The content is the
+/// listing, the grid and the viewer's canvas: what surrounds a picture that
+/// does not fill it, what a transparent pixel composites over, and the
+/// frame's clear, which every other panel paints over. The sidebar and the
+/// inspector are a band level with the header across their tops and a body
+/// below it; the status bar runs along the foot of the window, and its
+/// notification line keeps this colour at the info level.
+pub const CONTENT_BG: u32 = 0x0018_181B;
+pub const SIDEBAR_TOP_BG: u32 = 0x0018_181B;
+pub const SIDEBAR_BG: u32 = 0x0018_181B;
+pub const HEADER_BG: u32 = 0x0018_181B;
+pub const INSPECTOR_TOP_BG: u32 = 0x0018_181B;
+pub const INSPECTOR_BG: u32 = 0x0018_181B;
+pub const STATUS_BG: u32 = 0x0018_181B;
 
-/// The status bar, the explorer's header band, and the help and debug overlays:
-/// panels that sit over the content rather than beside it.
-pub const PANEL_BG: u32 = 0x0014_1417;
-/// A surface a step up from the background: the filter and command fields, the
+/// What is drawn over the content rather than beside it: the help, prompt,
+/// menu and debug overlays, and the kind badge on the inspector's preview.
+pub const OVERLAY_BG: u32 = 0x0014_1417;
+/// A surface a step up from the panels: the filter and command fields, the
 /// inspector's picture well, a usage track, the rule under the headings, and the
 /// horizon cut into a picture's icon.
 pub const SURFACE: u32 = 0x0026_262A;
 /// The two squares of the checkerboard behind a picture's transparent parts: a
-/// few steps above the background, so it says "transparent" without drawing
+/// few steps above the panels, so it says "transparent" without drawing
 /// the eye away from the picture over it.
 pub const CHECKER_LIGHT: u32 = 0x002C_2C30;
 pub const CHECKER_DARK: u32 = 0x0022_2226;
@@ -36,10 +47,6 @@ pub const ROW_CURSOR: u32 = 0x002A_2B31;
 /// The overlay scrollbar's thumb, blended against what it sits on (see
 /// `platform::pixel::tint`) as it fades.
 pub const SCROLLBAR: u32 = 0x00C8_C8CE;
-
-/// The places sidebar: a panel beside the content rather than over it, so it is
-/// distinguished by being slightly darker than the listing, not by a border.
-pub const SIDEBAR_BG: u32 = 0x0018_181B;
 /// The outline drawn around the filter field while it has the keyboard.
 pub const FOCUS_RING: u32 = 0x004D_80E6;
 
