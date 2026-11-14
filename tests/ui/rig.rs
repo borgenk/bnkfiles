@@ -502,13 +502,22 @@ impl Shot {
         colour: [u8; 3],
         tolerance: u8,
     ) -> Option<(usize, usize, usize, usize)> {
-        let mut found: Option<(usize, usize, usize, usize)> = None;
-        for (i, p) in self.pixels.iter().enumerate() {
-            if !p
-                .iter()
+        self.bounds_where(|p| {
+            p.iter()
                 .zip(colour)
                 .all(|(a, b)| a.abs_diff(b) <= tolerance)
-            {
+        })
+    }
+
+    /// The smallest rectangle `(x, y, w, h)` holding every pixel that `wanted`
+    /// accepts, or `None` if there is none.
+    pub fn bounds_where(
+        &self,
+        wanted: impl Fn([u8; 3]) -> bool,
+    ) -> Option<(usize, usize, usize, usize)> {
+        let mut found: Option<(usize, usize, usize, usize)> = None;
+        for (i, &p) in self.pixels.iter().enumerate() {
+            if !wanted(p) {
                 continue;
             }
             let (x, y) = (i % self.width, i / self.width);

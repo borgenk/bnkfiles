@@ -1099,7 +1099,7 @@ fn the_inspector_shows_the_picture_under_the_cursor_and_the_folder_without_one()
 fn corners_are_round(shot: &rig::Shot, i: usize) -> bool {
     const RADIUS: usize = 6;
     let colour = colour_of(i);
-    let near = |p: [u8; 3]| p.iter().zip(colour).all(|(a, b)| a.abs_diff(b) <= 2);
+    let near = |p: [u8; 3]| is_picture(p, colour);
     let (x, y, w, h) = drawn_box(shot, i);
     let (right, bottom) = (x + w - 1, y + h - 1);
     let edges = [
@@ -1118,9 +1118,44 @@ fn corners_are_round(shot: &rig::Shot, i: usize) -> bool {
         .all(|&(cx, cy)| !near(shot.pixel(cx, cy)))
 }
 
+/// Whether picture `i` has the hairline just inside its edge: midway along
+/// each side, its outermost pixel is its middle's colour lifted toward white,
+/// and the line curves with the picture's corners, leaving each corner pixel
+/// as the one beyond it (a square line would lift it).
+fn has_edge(shot: &rig::Shot, i: usize) -> bool {
+    let (x, y, w, h) = drawn_box(shot, i);
+    let middle = shot.pixel(x + w / 2, y + h / 2);
+    let lifted = |p: [u8; 3]| {
+        let gain: i32 = p
+            .iter()
+            .zip(middle)
+            .map(|(&a, b)| i32::from(a) - i32::from(b))
+            .sum();
+        p.iter().zip(middle).all(|(&a, b)| a >= b) && gain >= 2
+    };
+    let sides = [
+        (x + w / 2, y),
+        (x + w / 2, y + h - 1),
+        (x, y + h / 2),
+        (x + w - 1, y + h / 2),
+    ];
+    let (right, bottom) = (x + w - 1, y + h - 1);
+    let corners = [
+        ((x, y), (x, y - 1)),
+        ((right, y), (right, y - 1)),
+        ((x, bottom), (x, bottom + 1)),
+        ((right, bottom), (right, bottom + 1)),
+    ];
+    let alike = |a: [u8; 3], b: [u8; 3]| a.iter().zip(b).all(|(&p, q)| p.abs_diff(q) <= 2);
+    sides.iter().all(|&(sx, sy)| lifted(shot.pixel(sx, sy)))
+        && corners
+            .iter()
+            .all(|&(corner, (bx, by))| alike(shot.pixel(corner.0, corner.1), shot.pixel(bx, by)))
+}
+
 #[test]
 #[ignore = "needs a headless compositor and a GPU; run with `make test-ui`"]
-fn pictures_have_round_corners_in_the_inspector_and_the_grid_and_square_in_the_viewer() {
+fn pictures_are_rounded_and_edged_in_the_inspector_and_the_grid_and_as_they_are_in_the_viewer() {
     // The list draws no thumbnails, so picture 0's colour is the inspector's
     // preview alone; once the inspector closes, it is the grid's cell alone.
     let mut rig = Rig::start("corners", LIST, |dir| small_pictures(dir, 3));
@@ -1130,6 +1165,7 @@ fn pictures_have_round_corners_in_the_inspector_and_the_grid_and_square_in_the_v
     rig.drain(Duration::from_millis(200));
     let shot = rig.screenshot("inspector");
     assert!(corners_are_round(&shot, 0), "{}", shot.path.display());
+    assert!(has_edge(&shot, 0), "{}", shot.path.display());
 
     rig.input.tap(key::I);
     rig.wait("the inspector hidden", |p| !p.inspector);
@@ -1140,6 +1176,7 @@ fn pictures_have_round_corners_in_the_inspector_and_the_grid_and_square_in_the_v
     // The cell under the cursor has its ring around it, the next one nothing.
     for i in 0..2 {
         assert!(corners_are_round(&shot, i), "{}", shot.path.display());
+        assert!(has_edge(&shot, i), "{}", shot.path.display());
     }
 
     rig.input.tap(key::ENTER);
@@ -1147,6 +1184,7 @@ fn pictures_have_round_corners_in_the_inspector_and_the_grid_and_square_in_the_v
     rig.drain(Duration::from_millis(300));
     let shot = rig.screenshot("viewer");
     assert!(!corners_are_round(&shot, 0), "{}", shot.path.display());
+    assert!(!has_edge(&shot, 0), "{}", shot.path.display());
     assert_quiet(&rig);
 }
 
@@ -1222,10 +1260,27 @@ fn mixed_shapes(dir: &Path, count: usize) {
     }
 }
 
-/// The box picture `i`'s colour fills on screen, as `(x, y, w, h)`.
+/// The box picture `i` fills on screen, its edge included, as `(x, y, w, h)`.
 fn drawn_box(shot: &rig::Shot, i: usize) -> (usize, usize, usize, usize) {
-    shot.bounds_of(colour_of(i), 2)
+    let colour = colour_of(i);
+    shot.bounds_where(|p| is_picture(p, colour))
         .unwrap_or_else(|| panic!("picture {i} is not drawn: {}", shot.path.display()))
+}
+
+/// The most the hairline over a thumbnail's edge (the theme's `PICTURE_EDGE`)
+/// lifts a channel of a fixture's colour, which is 60 at its darkest. Wide
+/// enough to take it, narrow enough that no two fixtures' colours, nor the
+/// chrome's flat colours, pass for each other. The anti-aliased edges of text
+/// and icons over the panels match a few fixtures' colours, none of which a
+/// test measures on a screen with that text.
+const EDGE_LIFT: u8 = 16;
+
+/// Whether `p` is `colour` as a picture draws it: the colour itself, or
+/// lifted a little toward white where the hairline runs over its edge.
+fn is_picture(p: [u8; 3], colour: [u8; 3]) -> bool {
+    p.iter()
+        .zip(colour)
+        .all(|(&a, b)| a.saturating_add(2) >= b && a <= b.saturating_add(EDGE_LIFT))
 }
 
 #[test]
@@ -1929,8 +1984,10 @@ fn the_explorer_has_a_status_bar_only_while_it_has_news() {
     rig.wait("the last picture", |p| p.lead == Some(59) && p.idle());
     rig.drain(Duration::from_millis(200));
     let end = rig.screenshot("end");
-    assert!(
-        end.count_near(colour_of(59), 2) >= 25_000,
+    let (_, _, w, h) = drawn_box(&end, 59);
+    assert_eq!(
+        (w, h),
+        (160, 160),
         "the last cell should show whole: {}",
         end.path.display()
     );

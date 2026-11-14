@@ -1,12 +1,13 @@
 // The one fragment shader. Modes (src/render/gpu.rs): 0 solid fill, 1 glyph
 // coverage from the R8 atlas, 2 emoji from the BGRA atlas, 3 an image texture,
-// 4 rounded-rect coverage, 5 a checkerboard's second colour. Glyph and emoji
-// reads are texelFetch at integer coords so a 1:1 atlas quad reproduces its
-// source texels exactly. An image is an sRGB texture sampled with normalised
+// 4 rounded-rect coverage, 5 a checkerboard's second colour, 6 a translucent
+// line just inside a rounded rect's edge. Glyph and emoji reads are texelFetch
+// at integer coords so a 1:1 atlas quad reproduces its source texels exactly. An image is an sRGB texture sampled with normalised
 // UVs, so the GPU decodes and scales its native-size texture to the display
 // quad in linear space, keeping resize cheap and smooth. A picture shown much
 // smaller than it is gets several taps a pixel (see image_color). Images,
-// rounded rects and checkerboards share one corner rounding (round_coverage).
+// rounded rects, checkerboards and strokes share one corner rounding
+// (round_coverage).
 #version 450
 
 layout(location = 0) in vec2 v_uv;
@@ -145,6 +146,19 @@ void main() {
             ? round_coverage(v_uv, v_extra.xy, v_extra.z, true)
             : 0.0;
         out_color = vec4(srgb_to_linear(v_color.rgb), cov);
+    } else if (v_mode == 6u) {
+        // A line along the inside of a rounded rect: v_uv is the position
+        // within the rect, v_extra its width, height, corner radius and the
+        // line's width. Coverage is the rect's less that of the rect inset by
+        // the width, whose corners keep the same centres, so the line runs at
+        // one width around the curve too.
+        float w = v_extra.w;
+        vec2 inner_p = v_uv - w;
+        vec2 inner_size = v_extra.xy - 2.0 * w;
+        bool inside = all(greaterThanEqual(inner_p, vec2(0.0))) && all(lessThan(inner_p, inner_size));
+        float inner = inside ? round_coverage(inner_p, inner_size, max(v_extra.z - w, 0.0), true) : 0.0;
+        float cov = max(round_coverage(v_uv, v_extra.xy, v_extra.z, true) - inner, 0.0);
+        out_color = vec4(srgb_to_linear(v_color.rgb), v_color.a * cov);
     } else {
         // v_extra is the rect's width, height and corner radius, then the corner
         // mask: 1 rounds the top corners, 3 all four.

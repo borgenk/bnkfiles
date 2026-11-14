@@ -32,9 +32,9 @@ use crate::theme::{
     BUTTON_HOVER, CHECKER_DARK, CHECKER_LIGHT, CONTENT_BG, FOCUS_RING, GRID_CURSOR, GRID_SELECT,
     GRID_SELECT_IDLE, HEADER_BG, ICON_DIR, ICON_FILE, ICON_IMAGE, INSPECTOR_BG, INSPECTOR_TOP_BG,
     NOTICE_ERROR, NOTICE_ERROR_BG, NOTICE_INFO, NOTICE_WARNING, NOTICE_WARNING_BG, OVERLAY_BG,
-    PICTURE_RADIUS, ROW_CURSOR, ROW_SELECT, ROW_SELECT_IDLE, SCROLLBAR, SCROLLBAR_COVER,
-    SCROLLBAR_HOVER_COVER, SCROLLBAR_TROUGH_COVER, SIDEBAR_BG, SIDEBAR_TOP_BG, STATUS_BG, SURFACE,
-    TEXT_DIM, TEXT_DISABLED, TEXT_FG,
+    PICTURE_EDGE, PICTURE_EDGE_ALPHA, PICTURE_EDGE_WIDTH, PICTURE_RADIUS, ROW_CURSOR, ROW_SELECT,
+    ROW_SELECT_IDLE, SCROLLBAR, SCROLLBAR_COVER, SCROLLBAR_HOVER_COVER, SCROLLBAR_TROUGH_COVER,
+    SIDEBAR_BG, SIDEBAR_TOP_BG, STATUS_BG, SURFACE, TEXT_DIM, TEXT_DISABLED, TEXT_FG,
 };
 use crate::unreadable::{Panel, Style};
 
@@ -67,6 +67,16 @@ fn outline(list: &mut DisplayList, rect: Rect, width: i32, color: u32) {
 /// The side of a square of the checkerboard behind a transparent picture, in
 /// logical pixels.
 const CHECKER_SQUARE: i32 = 8;
+
+/// How a picture is set into what is around it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PictureStyle {
+    /// The viewer's: square, with nothing drawn over it.
+    AsIs,
+    /// The grid's and the inspector's: corners rounded by `PICTURE_RADIUS`,
+    /// and the `PICTURE_EDGE` hairline just inside its edge.
+    Thumbnail,
+}
 
 /// The help overlay, one line each. Every action the explorer has is reachable
 /// from the keyboard, and this is where that is written down.
@@ -214,7 +224,7 @@ impl State {
             w: (img.width as f32 * scale).round() as i32,
             h: (img.height as f32 * scale).round() as i32,
         };
-        self.paint_picture(list, rect, key, None, 0);
+        self.paint_picture(list, rect, key, None, PictureStyle::AsIs);
     }
 
     /// What the framed viewer has around the picture: the sidebar as it was in
@@ -652,7 +662,7 @@ impl State {
                     } else {
                         (cell, Some(grid::cover_crop(cell, t.width, t.height)))
                     };
-                    self.paint_picture(list, rect, key, crop, radius);
+                    self.paint_picture(list, rect, key, crop, PictureStyle::Thumbnail);
                 }
                 None => {
                     let side = w.min(h).min(m.thumb) / 3;
@@ -1220,7 +1230,7 @@ impl State {
                     w,
                     h,
                 };
-                self.paint_picture(list, rect, key, None, radius);
+                self.paint_picture(list, rect, key, None, PictureStyle::Thumbnail);
             }
             (_, Subject::One { entry, .. }) => {
                 let side = well.h / 3;
@@ -1407,7 +1417,7 @@ impl State {
 
     /// A picture from the store drawn into `rect`, or the `crop` of it, over a
     /// checkerboard where it has transparent parts, so they read as transparent
-    /// rather than as whatever is behind. Both have corners of `radius`. Nothing
+    /// rather than as whatever is behind, and set in as `style` says. Nothing
     /// when the store does not hold it.
     fn paint_picture(
         &self,
@@ -1415,11 +1425,15 @@ impl State {
         rect: Rect,
         key: ImageKey,
         crop: Option<Rect>,
-        radius: i32,
+        style: PictureStyle,
     ) {
         let (Some(generation), Some(image)) = (self.store.generation(&key), self.store.get(&key))
         else {
             return;
+        };
+        let radius = match style {
+            PictureStyle::AsIs => 0,
+            PictureStyle::Thumbnail => self.scale().px(PICTURE_RADIUS),
         };
         if !image.opaque {
             list.push(DrawCmd::Checker {
@@ -1436,6 +1450,15 @@ impl State {
             crop,
             radius,
         });
+        if style == PictureStyle::Thumbnail {
+            list.push(DrawCmd::Stroke {
+                rect,
+                color: PICTURE_EDGE,
+                alpha: PICTURE_EDGE_ALPHA,
+                width: self.scale().px(PICTURE_EDGE_WIDTH),
+                radius,
+            });
+        }
     }
 
     /// An outline marking the filter field while it has the keyboard.

@@ -58,6 +58,15 @@ pub const FOCUS_RING: u32 = 0x004D_80E6;
 /// How round a picture's corners are in the grid and the inspector, in logical
 /// pixels. The viewer shows a picture square, as it is.
 pub const PICTURE_RADIUS: i32 = 6;
+/// The hairline just inside a picture's edge in the grid and the inspector, so
+/// it ends cleanly against the panel whatever its own edge is: an ink, how much
+/// of it is blended over the picture (of 255), and its width in logical pixels.
+/// The ink is white because the panels are dark, and the blend is in linear
+/// light, which lifts a dark edge off the panel and leaves a bright one, which
+/// stands off it already, all but untouched.
+pub const PICTURE_EDGE: u32 = 0x00FF_FFFF;
+pub const PICTURE_EDGE_ALPHA: u8 = 2;
+pub const PICTURE_EDGE_WIDTH: i32 = 1;
 
 /// The drawn icons standing in for a file type. No icon theme is loaded, which
 /// would mean finding one and rasterizing its SVGs; these are shapes composed

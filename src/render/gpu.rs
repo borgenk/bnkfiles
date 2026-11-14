@@ -5,7 +5,7 @@
 //! [`crate::render::vulkan`] consumes the output ([`FrameData`]) verbatim.
 //!
 //! ```text
-//!   &[DrawCmd] ─┬─ Fill/RoundRect ──────────────▶ quads (solid / SDF corners)
+//!   &[DrawCmd] ─┬─ Fill/RoundRect/Checker/Stroke ─▶ solid and SDF quads
 //!               ├─ Text ─▶ FreeType rasters ─▶ atlas slots ─▶ textured quads
 //!               └─ Image ─▶ the image store ──▶ per-image texture batches
 //! ```
@@ -30,6 +30,7 @@ pub const MODE_EMOJI: u32 = 2;
 pub const MODE_IMAGE: u32 = 3;
 pub const MODE_ROUND: u32 = 4;
 pub const MODE_CHECKER: u32 = 5;
+pub const MODE_STROKE: u32 = 6;
 
 /// Atlases start here and double when full, up to [`ATLAS_MAX`] or the device's
 /// largest image if that is smaller ([`GlyphCache::limit_atlases`]); growth
@@ -508,6 +509,13 @@ impl Batcher<'_> {
                 colors: [first, second],
                 radius,
             } => self.checker(*rect, *square, [*first, *second], *radius),
+            DrawCmd::Stroke {
+                rect,
+                color,
+                alpha,
+                width,
+                radius,
+            } => self.stroke(*rect, *color, *alpha, *width, *radius),
         }
     }
 
@@ -598,6 +606,53 @@ impl Batcher<'_> {
         // the square's side.
         let extra = [rect.w as f32, rect.h as f32, r as f32, square.max(1) as f32];
         self.quad(rect, MODE_CHECKER, second, [0.0; 2], extra);
+    }
+
+    /// A stroke as four quads along the rect's sides, each as deep as the
+    /// corner or the line, whichever is more, so the middle the line never
+    /// reaches costs no fragments:
+    ///
+    /// ```text
+    ///   +-------------------------+
+    ///   |           top           |
+    ///   +-----+-------------+-----+
+    ///   |left |             |right|
+    ///   +-----+-------------+-----+
+    ///   |         bottom          |
+    ///   +-------------------------+
+    /// ```
+    ///
+    /// Every quad's uv is the position within the whole rect, so the shader
+    /// sees one rounded rect.
+    fn stroke(&mut self, rect: Rect, color: u32, alpha: u8, width: i32, radius: i32) {
+        let width = width.clamp(0, (rect.w / 2).min(rect.h / 2).max(0));
+        if width == 0 || alpha == 0 {
+            return;
+        }
+        let r = corner_radius(rect, radius);
+        let band = r.max(width);
+        let [red, green, blue, _] = color_f32(color);
+        let color = [red, green, blue, f32::from(alpha) / 255.0];
+        // uv is the position within the rect; extra its size, corner radius
+        // and the line's width.
+        let extra = [rect.w as f32, rect.h as f32, r as f32, width as f32];
+        let side = |x: i32, y: i32, w: i32, h: i32| {
+            let part = Rect {
+                x: rect.x + x,
+                y: rect.y + y,
+                w,
+                h,
+            };
+            (part, [x as f32, y as f32])
+        };
+        for (part, uv0) in [
+            side(0, 0, rect.w, band),
+            side(0, rect.h - band, rect.w, band),
+            side(0, band, band, rect.h - 2 * band),
+            side(rect.w - band, band, band, rect.h - 2 * band),
+        ] {
+            self.emit(part, MODE_STROKE, color, uv0, extra, None);
+        }
     }
 
     /// Emit a run's glyph quads: the ASCII fast path, then grapheme clusters
@@ -1226,6 +1281,46 @@ mod tests {
         }];
         let f = build_frame(&fonts, &images, &list, &mut cache, &|_| false);
         assert_eq!(f.vertices[0].extra, [120.0, 9.0, 4.0, 0.0]);
+    }
+
+    #[test]
+    fn a_stroke_is_four_sides_of_one_translucent_rounded_rect() {
+        // The bug this pins: a side whose uv restarts at its own corner, which
+        // the shader would round as a rect of its own, or a line drawn opaque.
+        let fonts = Fonts::new(&[16]).expect("default font");
+        let images = ImageStore::new();
+        let mut cache = GlyphCache::new();
+        let list = vec![DrawCmd::Stroke {
+            rect: Rect {
+                x: 10,
+                y: 20,
+                w: 200,
+                h: 100,
+            },
+            color: 0x00ff_ffff,
+            alpha: 5,
+            width: 1,
+            radius: 6,
+        }];
+        let f = build_frame(&fonts, &images, &list, &mut cache, &|_| false);
+        let sides: Vec<([f32; 2], [f32; 2], [f32; 2])> = f
+            .vertices
+            .chunks(6)
+            .map(|q| (q[0].pos, q[4].pos, q[0].uv))
+            .collect();
+        assert_eq!(
+            sides,
+            [
+                ([10.0, 20.0], [210.0, 26.0], [0.0, 0.0]),
+                ([10.0, 114.0], [210.0, 120.0], [0.0, 94.0]),
+                ([10.0, 26.0], [16.0, 114.0], [0.0, 6.0]),
+                ([204.0, 26.0], [210.0, 114.0], [194.0, 6.0]),
+            ],
+            "top, bottom, left, right: (from, to, uv at from)"
+        );
+        assert!(f.vertices.iter().all(|v| v.mode == MODE_STROKE
+            && v.extra == [200.0, 100.0, 6.0, 1.0]
+            && v.color == [1.0, 1.0, 1.0, 5.0 / 255.0]));
     }
 
     #[test]

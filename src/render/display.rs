@@ -96,6 +96,16 @@ pub enum DrawCmd {
         colors: [u32; 2],
         radius: i32,
     },
+    /// A line `width` pixels wide just inside `rect`'s edge, its corners
+    /// rounded by `radius`: `color` blended at `alpha` (of 255) over what is
+    /// beneath, in linear light. The one translucent primitive.
+    Stroke {
+        rect: Rect,
+        color: u32,
+        alpha: u8,
+        width: i32,
+        radius: i32,
+    },
 }
 
 impl DrawCmd {
@@ -106,7 +116,8 @@ impl DrawCmd {
             DrawCmd::Fill { rect, .. }
             | DrawCmd::RoundRect { rect, .. }
             | DrawCmd::Image { rect, .. }
-            | DrawCmd::Checker { rect, .. } => *rect,
+            | DrawCmd::Checker { rect, .. }
+            | DrawCmd::Stroke { rect, .. } => *rect,
             DrawCmd::Text { bounds, .. } => *bounds,
         }
     }
