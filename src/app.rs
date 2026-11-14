@@ -1098,14 +1098,50 @@ impl State {
 
     /// The regions the state on screen asks for. The explorer and the framed
     /// viewer have the sidebar and a header; the bare viewer has neither, and
-    /// owns the window above the status bar.
+    /// owns the window above the status bar. The viewer always has a status
+    /// bar; the explorer has one only while it has news to say.
     fn panels(&self) -> Panels {
         let framed = self.mode.is_explorer() || self.viewer_framed;
-        Panels {
+        let panels = Panels {
             sidebar: framed,
             header: framed,
             inspector: framed && self.show_inspector,
+            status: self.mode == ViewMode::Viewer,
+        };
+        let news = self.jobs.progress().is_some()
+            || self.notice_up().is_some()
+            || self.filter_out_of_sight(panels);
+        Panels {
+            status: panels.status || news,
+            ..panels
         }
+    }
+
+    /// Whether the explorer has a filter on that its header has no room to
+    /// show, which the status bar then says: a filter must not narrow the
+    /// rows unseen. Not over a folder that could not be read, which has no
+    /// items to count.
+    fn filter_out_of_sight(&self, panels: Panels) -> bool {
+        if !self.mode.is_explorer() || !self.filter.is_active() || self.unreadable_shown() {
+            return false;
+        }
+        // The header is measured in regions without a status bar, which does
+        // not change its width: whether there is one is what this decides.
+        let without = Panels {
+            status: false,
+            ..panels
+        };
+        let header = Regions::new(
+            self.scale(),
+            self.width as i32,
+            self.height as i32,
+            0,
+            without,
+        )
+        .header;
+        HeaderLayout::new(self.scale(), header, HeaderKind::Explorer)
+            .field
+            .is_none()
     }
 
     /// Every region of the window at the current size and scale: the one place

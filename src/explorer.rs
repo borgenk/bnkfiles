@@ -437,11 +437,13 @@ mod tests {
     }
 
     fn layout(w: i32, h: i32, count: usize, scroll: f32) -> ExplorerLayout {
-        // 20px lines, a 30px status bar, at unity scale, sidebar and header shown.
+        // 20px lines at unity scale, sidebar and header shown, and no status
+        // bar: the explorer has one only while it has news.
         let panels = Panels {
             sidebar: true,
             header: true,
             inspector: false,
+            status: false,
         };
         let regions = Regions::new(Scale::ONE, w, h, 30, panels);
         ExplorerLayout::new(Scale::ONE, &regions, 20, count, scroll, false)
@@ -453,6 +455,7 @@ mod tests {
             sidebar: true,
             header: true,
             inspector: false,
+            status: false,
         };
         let regions = Regions::new(Scale::ONE, 1000, 600, 30, panels);
         let l = ExplorerLayout::new(Scale::ONE, &regions, 20, 40, 0.0, true);
@@ -463,7 +466,7 @@ mod tests {
         assert_eq!(l.content.y, regions.content.y + 28);
         assert_eq!(l.content.h, regions.content.h - 28);
         assert_eq!(l.row_y(0), (l.content.y + ROW_PAD) as f32);
-        assert_eq!(l.max_scroll, (2 * 8 + 40 * 28 - (526 - 28)) as f32);
+        assert_eq!(l.max_scroll, (2 * 8 + 40 * 28 - (556 - 28)) as f32);
         // A click on the headings hits a heading, never a row.
         let y = (l.heading.y + 10) as f32;
         let c = l.columns;
@@ -511,15 +514,15 @@ mod tests {
         assert_eq!(l.row_y(0), (HEADER_H + ROW_PAD) as f32);
         assert_eq!(l.row_y(1), (HEADER_H + ROW_PAD + 28) as f32);
 
-        // content region is 600 - 44 - 30 = 526 tall; 10 rows is 2*8 + 280 = 296,
-        // which fits, so there is nowhere to scroll to.
+        // content region is 600 - 44 = 556 tall, down to the window's foot; 10
+        // rows is 2*8 + 280 = 296, which fits, so there is nowhere to scroll to.
         assert_eq!(l.max_scroll, 0.0);
         assert_eq!(layout(1000, 600, 10, 99.0).scroll, 0.0);
 
-        // 40 rows is 1136, so 610 of travel, and a scroll past it clamps.
+        // 40 rows is 1136, so 580 of travel, and a scroll past it clamps.
         let tall = layout(1000, 600, 40, 100_000.0);
         assert_eq!(tall.content_height, 2 * 8 + 40 * 28);
-        assert_eq!(tall.max_scroll, (2 * 8 + 40 * 28 - 526) as f32);
+        assert_eq!(tall.max_scroll, (2 * 8 + 40 * 28 - 556) as f32);
         assert_eq!(tall.scroll, tall.max_scroll);
     }
 
@@ -531,10 +534,10 @@ mod tests {
         assert_eq!(l.row_at(10, x, l.row_y(0) + 27.0), Some(0));
         assert_eq!(l.row_at(10, x, l.row_y(1)), Some(1));
         assert_eq!(l.row_at(10, x, 4000.0), None, "past the last row");
-        // Outside the content band: the header, the sidebar, the status bar.
+        // Outside the content band: the header, the sidebar, below the window.
         assert_eq!(l.row_at(10, x, 10.0), None, "in the header");
         assert_eq!(l.row_at(10, 20.0, l.row_y(0)), None, "in the sidebar");
-        assert_eq!(l.row_at(10, x, 590.0), None, "in the status bar");
+        assert_eq!(l.row_at(10, x, 600.0), None, "below the window");
     }
 
     #[test]
@@ -576,7 +579,7 @@ mod tests {
         assert_eq!(l.place_at(5, 40.0, y), Some(1));
         assert_eq!(l.place_at(5, (SIDEBAR_W + 40) as f32, y), None);
         assert_eq!(l.place_at(1, 40.0, y), None, "past the last place");
-        assert_eq!(l.place_at(5, 40.0, 590.0), None, "the status bar");
+        assert_eq!(l.place_at(5, 40.0, 600.0), None, "below the window");
         // With no sidebar there is nothing to hit at all.
         let narrow = layout(400, 600, 10, 0.0);
         assert_eq!(narrow.place_at(5, 10.0, y), None);

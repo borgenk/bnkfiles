@@ -306,7 +306,7 @@ impl State {
 
     /// How much the selection adds up to. Directories count as nothing: their own
     /// size is their inode's, which says nothing about what is inside them, and
-    /// walking the tree to find out is not something a status bar may do.
+    /// walking the tree to find out is not something the inspector may do.
     pub(super) fn selected_bytes(&self) -> u64 {
         self.sel
             .iter()
@@ -769,11 +769,17 @@ impl State {
         })
     }
 
+    /// Whether the explorer shows a folder that could not be read: it has
+    /// nothing listed, and a failure to say why.
+    pub(super) fn unreadable_shown(&self) -> bool {
+        self.mode.is_explorer() && self.listing.is_empty() && self.unreadable.is_some()
+    }
+
     /// The panel the content pane shows in place of a folder that could not
     /// be read at all, if that is what it shows: what went wrong, and what
     /// can be done about it, each with its key.
     pub(super) fn unreadable_panel(&self) -> Option<unreadable::Panel> {
-        if !self.mode.is_explorer() || !self.listing.is_empty() {
+        if !self.unreadable_shown() {
             return None;
         }
         let failure = self.unreadable.as_ref()?;

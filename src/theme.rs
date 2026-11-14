@@ -11,8 +11,8 @@
 /// does not fill it, what a transparent pixel composites over, and the
 /// frame's clear, which every other panel paints over. The sidebar and the
 /// inspector are a band level with the header across their tops and a body
-/// below it; the status bar runs along the foot of the window, and its
-/// notification line keeps this colour at the info level.
+/// below it; the status bar runs under the content, and its notification
+/// line keeps this colour at the info level.
 pub const CONTENT_BG: u32 = 0x0018_181B;
 pub const SIDEBAR_TOP_BG: u32 = 0x0018_181B;
 pub const SIDEBAR_BG: u32 = 0x0018_181B;

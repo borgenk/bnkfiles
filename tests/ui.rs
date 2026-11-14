@@ -465,7 +465,7 @@ fn nothing_the_keyboard_can_do_changes_the_folder() {
 
     // Rename, trash, and delete for good, each followed by Enter in case a
     // question had been asked that Enter would answer yes to. Each key is
-    // refused with a line in the status bar, which is a frame to wait for.
+    // refused with a notice, which is a frame to wait for.
     for press in ["rename", "trash", "delete"] {
         match press {
             "rename" => rig.input.tap(key::F2),
@@ -673,6 +673,21 @@ fn a_picture_named_on_the_command_line_opens_bare() {
     rig.drain(Duration::from_millis(200));
     let framed = rig.screenshot("framed");
     assert_framed(&framed, Some(bare_y));
+    // Its status bar is the content column's: the sidebar runs to the foot
+    // beside it, and the picture's name is under the canvas.
+    let sidebar_foot = foot((1280 - 900) / 2, 190);
+    assert_eq!(
+        framed.count_near_in(sidebar_foot, PANEL_BG, 0),
+        sidebar_foot.2 * sidebar_foot.3,
+        "nothing runs across the sidebar's foot: {}",
+        framed.path.display()
+    );
+    let column_foot = foot((1280 - 900) / 2 + 190, 900 - 190);
+    assert!(
+        column_foot.2 * column_foot.3 - framed.count_near_in(column_foot, PANEL_BG, 0) > 100,
+        "the status bar names the picture under the canvas: {}",
+        framed.path.display()
+    );
     // Its header holds buttons and the picture's name where the bare viewer
     // has nothing.
     let header = ((1280 - 900) / 2 + 190, 73, 900 - 190, 44);
@@ -973,6 +988,15 @@ fn the_inspector_shows_the_picture_under_the_cursor_and_the_folder_without_one()
             on.path.display()
         );
     }
+    // Every panel runs to the foot of the window, and the explorer has no
+    // status bar across it.
+    let bottom = foot((1280 - 900) / 2, 900);
+    assert_eq!(
+        on.count_near_in(bottom, PANEL_BG, 0),
+        bottom.2 * bottom.3,
+        "the explorer's foot should be bare: {}",
+        on.path.display()
+    );
 
     // It follows the cursor.
     rig.input.tap(key::DOWN);
@@ -1620,7 +1644,7 @@ fn a_right_click_on_a_picture_selects_it_and_offers_what_to_do_with_it() {
     );
     rig.screenshot("context-menu");
 
-    // A press outside the list (on the status bar, in the window) closes it
+    // A press outside the list (in the sidebar, below its places) closes it
     // and goes no further: the cursor stays on the third picture.
     rig.input.click(250, 655, rig::OUTPUT);
     let closed = rig.wait("closed", |p| p.menu.is_none());
@@ -1681,6 +1705,14 @@ fn a_right_click_inside_the_selection_keeps_it_and_acts_on_the_row_clicked() {
 /// theme's `NOTICE_WARNING_BG` and `NOTICE_WARNING`.
 const WARNING_BAND: [u8; 3] = [0x33, 0x2A, 0x16];
 const WARNING_MARK: [u8; 3] = [0xE0, 0xA4, 0x3A];
+/// The notification line's band for an error: `NOTICE_ERROR_BG`.
+const ERROR_BAND: [u8; 3] = [0x38, 0x1D, 0x1F];
+/// The bottom 30 rows of a 900 x 600 window centred on the output, from
+/// `x`, `w` wide: inside the status bar or the notification line, whichever
+/// is there.
+fn foot(x: usize, w: usize) -> (usize, usize, usize, usize) {
+    (x, 73 + 600 - 30, w, 30)
+}
 /// A pinned place's icon, and a key cap, as drawn: `ICON_IMAGE`, `SURFACE`.
 const PIN_ICON: [u8; 3] = [0x79, 0xC0, 0x8A];
 const KEY_CAP: [u8; 3] = [0x26, 0x26, 0x2A];
@@ -1727,6 +1759,87 @@ fn a_folder_removed_while_open_climbs_to_its_parent_and_says_so() {
         "the notification line is tinted as a warning"
     );
     assert!(shot.count_near(WARNING_MARK, 8) > 10, "with its mark");
+    assert_quiet(&rig);
+}
+
+#[test]
+#[ignore = "needs a headless compositor and a GPU; run with `make test-ui`"]
+fn the_explorer_has_a_status_bar_only_while_it_has_news() {
+    // Enough pictures that the fourth row of cells runs down to the foot of
+    // the window, where the status bar comes with news.
+    let mut rig = Rig::start("news", GRID, |dir| small_pictures(dir, 60));
+    let ready = rig.ready();
+    assert_eq!(ready.lead, Some(0));
+
+    // F2 is refused with an error, said in a status bar under the content
+    // column alone.
+    rig.input.tap(key::F2);
+    rig.wait("the refusal", |p| p.notice.as_deref() == Some("error"));
+    rig.drain(Duration::from_millis(200));
+    let shot = rig.screenshot("refused");
+    let column = foot((1280 - 900) / 2 + 190, 900 - 190);
+    assert!(
+        shot.count_near_in(column, ERROR_BAND, 2) > column.2 * column.3 / 2,
+        "the status bar is under the content: {}",
+        shot.path.display()
+    );
+    assert_eq!(
+        shot.count_near_in(foot((1280 - 900) / 2, 190), ERROR_BAND, 2),
+        0,
+        "and not across the sidebar: {}",
+        shot.path.display()
+    );
+
+    // A click on the bar, where the first cell of the fourth row was, lands
+    // on the bar: the cursor and the selection stay as they were, for the
+    // left button and the right alike.
+    let (x, y) = (
+        ((1280 - 900) / 2 + 190 + 16 + 80) as u32,
+        (73 + 600 - 15) as u32,
+    );
+    rig.input.click(x, y, rig::OUTPUT);
+    let after = rig.drain(Duration::from_millis(500));
+    assert_eq!(
+        (after.lead, after.selected, after.notice.as_deref()),
+        (ready.lead, ready.selected, Some("error")),
+        "the click on the bar reached no cell"
+    );
+    rig.input.right_click(x, y, rig::OUTPUT);
+    let menu = rig.wait("the menu", |p| p.menu.is_some());
+    assert_eq!(
+        (menu.lead, menu.selected),
+        (ready.lead, ready.selected),
+        "the right click on the bar reached no cell"
+    );
+    rig.input.tap(key::ESC);
+    rig.wait("the menu closed", |p| p.menu.is_none());
+
+    // The last row comes into full view above the bar, not behind it.
+    rig.input.tap(key::END);
+    rig.wait("the last picture", |p| p.lead == Some(59) && p.idle());
+    rig.drain(Duration::from_millis(200));
+    let end = rig.screenshot("end");
+    assert!(
+        end.count_near(colour_of(59), 2) >= 25_000,
+        "the last cell should show whole: {}",
+        end.path.display()
+    );
+
+    // Escape gives up the selection, then takes the news down, and the
+    // status bar with it.
+    rig.input.tap(key::HOME);
+    rig.wait("the first picture", |p| p.lead == Some(0) && p.idle());
+    rig.input.tap(key::ESC);
+    rig.wait("nothing selected", |p| p.selected == 0);
+    rig.input.tap(key::ESC);
+    rig.wait("the news down", |p| p.notice.is_none());
+
+    // With the bar gone the entries run to the foot, and the same click is
+    // on the cell.
+    rig.input.click(x, y, rig::OUTPUT);
+    rig.wait("the cell under it", |p| {
+        p.lead == Some(12) && p.selected == 1
+    });
     assert_quiet(&rig);
 }
 

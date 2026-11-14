@@ -124,6 +124,15 @@ const HELP_LINES: &[&str] = &[
     "  Q             quit",
 ];
 
+/// What the status bar says when it has news.
+enum News<'a> {
+    /// A running job's progress.
+    Job(String),
+    Notice(&'a Notice),
+    /// A filter the header has no room to show, and how much it leaves.
+    Filter(String),
+}
+
 impl State {
     /// The frame's drawing commands, in back-to-front order.
     pub(super) fn build_frame_list(&mut self) -> DisplayList {
@@ -1431,19 +1440,14 @@ impl State {
         });
     }
 
-    /// The status bar: the picture's name, its place in the folder, and (in the
-    /// viewer) the zoom. An opaque strip below the canvas, not a translucent one
-    /// over it, so the image never has to be drawn behind text.
-    fn paint_status(&self, list: &mut DisplayList) {
-        let status = self.regions().status;
-        let (y, bar_h) = (status.y, status.h);
-        list.push(DrawCmd::Fill {
-            rect: status,
-            color: STATUS_BG,
-        });
-
-        // A running job outranks both: it is the thing changing the disk, and how
-        // far along it is is the only question worth answering while it does.
+    /// What the status bar has to say beyond its standing line, in priority
+    /// order: a running job's progress, then the notice up, then (in the
+    /// explorer) a filter the header has no room to show. `None` when there is
+    /// no news, and then the explorer has no status bar.
+    fn news(&self) -> Option<News<'_>> {
+        // A running job outranks the rest: it is the thing changing the disk,
+        // and how far along it is is the only question worth answering while
+        // it does.
         if let Some(job) = self.jobs.progress() {
             let done = match job.percent() {
                 Some(pct) => format!("{pct}%"),
@@ -1454,89 +1458,77 @@ impl State {
                 0 => String::new(),
                 n => format!("    {n} queued"),
             };
-            let text = format!("{} {}    {done}{queued}", job.kind.verb(), job.current);
-            self.paint_status_text(list, &text, y, bar_h);
-            return;
+            return Some(News::Job(format!(
+                "{} {}    {done}{queued}",
+                job.kind.verb(),
+                job.current
+            )));
         }
-
-        // A notice about something that just happened outranks the standing
-        // description, for as long as it is up.
         if let Some(notice) = self.notice_up() {
-            self.paint_notice(list, notice, status);
-            return;
+            return Some(News::Notice(notice));
         }
-
-        // In the viewer the bar names the picture on screen and where it sits in
-        // the folder; in the explorer it names what the cursor is on, and how much
-        // of the directory is selected.
-        let text = match self.mode {
-            ViewMode::Viewer => {
-                let Some(path) = self.shown.and_then(|i| self.images.get(i)) else {
-                    return;
-                };
-                let zoom = self
-                    .view_dims()
-                    .map(|(cw, ch, iw, ih)| {
-                        let (s, _, _) = self.viewer.geometry(cw, ch, iw, ih);
-                        format!("    {}%", (s * 100.0).round() as i32)
-                    })
-                    .unwrap_or_default();
-                format!(
-                    "{}    {}/{}{}",
-                    files::file_name(path),
-                    self.shown.map(|i| i + 1).unwrap_or(0),
-                    self.images.len(),
-                    zoom
-                )
-            }
-            // A folder that could not be read has no items to count: the
-            // pane says what it has instead.
-            _ if self.unreadable_panel().is_some() => return,
-            _ => {
-                // With a filter on, how many of how many: the rows left out
-                // are still there, and the bar is where that is said.
-                let plural = |n: usize| if n == 1 { "" } else { "s" };
-                // A header too narrow for the field does not show the text,
-                // so the bar does.
-                let items = if self.filter.is_active() {
-                    let hidden_field = self.header_layout().field.is_none();
-                    format!(
-                        "{}{} of {} item{}",
-                        if hidden_field {
-                            format!("“{}”: ", self.filter.field().text())
-                        } else {
-                            String::new()
-                        },
-                        self.rows.len(),
-                        self.rows_total,
-                        plural(self.rows_total)
-                    )
-                } else {
-                    format!("{} item{}", self.rows.len(), plural(self.rows.len()))
-                };
-                match (self.sel.count(), self.lead_entry()) {
-                    // One thing selected: name it, and say how big it is.
-                    (1, Some(entry)) if !entry.is_dir() => format!(
-                        "{}    {}    {items}",
-                        entry.name,
-                        explorer::format_size(entry.size)
-                    ),
-                    (1, Some(entry)) => format!("{}    {items}", entry.name),
-                    (0, _) => items,
-                    // Several: how many, and how much, which is the question a
-                    // selection is usually being built to answer.
-                    (n, _) => format!(
-                        "{n} selected    {}    {items}",
-                        explorer::format_size(self.selected_bytes())
-                    ),
-                }
-            }
-        };
-        self.paint_status_text(list, &text, y, bar_h);
+        self.filter_out_of_sight(self.panels()).then(|| {
+            let plural = if self.rows_total == 1 { "" } else { "s" };
+            News::Filter(format!(
+                "“{}”: {} of {} item{plural}",
+                self.filter.field().text(),
+                self.rows.len(),
+                self.rows_total
+            ))
+        })
     }
 
-    /// The notification line: the status bar, tinted for a warning or an
-    /// error, with a mark in the level's colour before the text.
+    /// The status bar under the content: the news while there is some, and
+    /// otherwise the viewer's standing line. It is an opaque strip below the
+    /// canvas, not a translucent one over it, so the image never has to be
+    /// drawn behind text. The explorer has one only while it has news.
+    fn paint_status(&self, list: &mut DisplayList) {
+        let status = self.regions().status;
+        if status.h == 0 {
+            return;
+        }
+        match self.news() {
+            Some(News::Notice(notice)) => self.paint_notice(list, notice, status),
+            Some(News::Job(text) | News::Filter(text)) => {
+                list.push(DrawCmd::Fill {
+                    rect: status,
+                    color: STATUS_BG,
+                });
+                self.paint_status_text(list, &text, status);
+            }
+            None => self.paint_standing_line(list, status),
+        }
+    }
+
+    /// The viewer's status bar with no news on it: the picture on screen,
+    /// where it sits in the folder, and the zoom.
+    fn paint_standing_line(&self, list: &mut DisplayList, status: Rect) {
+        list.push(DrawCmd::Fill {
+            rect: status,
+            color: STATUS_BG,
+        });
+        let Some(path) = self.shown.and_then(|i| self.images.get(i)) else {
+            return;
+        };
+        let zoom = self
+            .view_dims()
+            .map(|(cw, ch, iw, ih)| {
+                let (s, _, _) = self.viewer.geometry(cw, ch, iw, ih);
+                format!("    {}%", (s * 100.0).round() as i32)
+            })
+            .unwrap_or_default();
+        let text = format!(
+            "{}    {}/{}{}",
+            files::file_name(path),
+            self.shown.map(|i| i + 1).unwrap_or(0),
+            self.images.len(),
+            zoom
+        );
+        self.paint_status_text(list, &text, status);
+    }
+
+    /// The notice up, on the status bar: tinted for a warning or an error,
+    /// with a mark in the level's colour before the text.
     fn paint_notice(&self, list: &mut DisplayList, notice: &Notice, bar: Rect) {
         let (mark, band) = match notice.level {
             Level::Info => (NOTICE_INFO, STATUS_BG),
@@ -1561,29 +1553,29 @@ impl State {
             corners: RoundedCorners::Both,
         });
         let x = bar.x + pad + side + self.scale().px(8);
-        self.paint_status_text_at(list, &notice.text, x, bar.y, bar.h);
+        self.paint_status_text_at(list, &notice.text, x, bar);
     }
 
-    /// One line of text along the status bar.
-    fn paint_status_text(&self, list: &mut DisplayList, text: &str, y: i32, bar_h: i32) {
-        self.paint_status_text_at(list, text, self.scale().px(12), y, bar_h);
+    /// One line of text along `bar`.
+    fn paint_status_text(&self, list: &mut DisplayList, text: &str, bar: Rect) {
+        self.paint_status_text_at(list, text, bar.x + self.scale().px(12), bar);
     }
 
-    /// One line of text along the status bar, from `x` to the bar's padding.
-    fn paint_status_text_at(&self, list: &mut DisplayList, text: &str, x: i32, y: i32, bar_h: i32) {
+    /// One line of text along `bar`, from `x` to the bar's padding.
+    fn paint_status_text_at(&self, list: &mut DisplayList, text: &str, x: i32, bar: Rect) {
         let size = self.font_px(FONT_STATUS);
         let metrics = self.fonts.metrics(size);
         let pad = self.scale().px(12);
-        let width = (self.width as i32 - x - pad).max(1);
+        let width = (bar.x + bar.w - x - pad).max(1);
         list.push(DrawCmd::Text {
             bounds: Rect {
                 x,
-                y,
+                y: bar.y,
                 w: width,
-                h: bar_h,
+                h: bar.h,
             },
             x,
-            baseline: y + (bar_h - metrics.line_height) / 2 + metrics.baseline,
+            baseline: bar.y + (bar.h - metrics.line_height) / 2 + metrics.baseline,
             face: FaceKey {
                 size,
                 style: FontStyle::Medium,
