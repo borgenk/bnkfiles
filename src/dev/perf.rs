@@ -245,6 +245,7 @@ fn frame_list() -> Vec<DrawCmd> {
             key: ImageKey::full("photo"),
             generation: 0,
             crop: None,
+            radius: 0,
         },
         DrawCmd::Fill {
             rect: Rect {

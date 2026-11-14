@@ -1,11 +1,12 @@
 // The one fragment shader. Modes (src/render/gpu.rs): 0 solid fill, 1 glyph
 // coverage from the R8 atlas, 2 emoji from the BGRA atlas, 3 an image texture,
-// 4 rounded-rect coverage, 5 a checkerboard. Glyph and emoji reads are texelFetch at integer
-// coords so a 1:1 atlas quad reproduces its source texels exactly. An image is
-// an sRGB texture sampled with normalised UVs, so the GPU decodes and scales its
-// native-size texture to the display quad in linear space, keeping resize cheap
-// and smooth. A picture shown much smaller than it is gets several taps a
-// pixel (see image_color).
+// 4 rounded-rect coverage, 5 a checkerboard's second colour. Glyph and emoji
+// reads are texelFetch at integer coords so a 1:1 atlas quad reproduces its
+// source texels exactly. An image is an sRGB texture sampled with normalised
+// UVs, so the GPU decodes and scales its native-size texture to the display
+// quad in linear space, keeping resize cheap and smooth. A picture shown much
+// smaller than it is gets several taps a pixel (see image_color). Images,
+// rounded rects and checkerboards share one corner rounding (round_coverage).
 #version 450
 
 layout(location = 0) in vec2 v_uv;
@@ -64,8 +65,7 @@ float round_coverage(vec2 p, vec2 size, float r, bool bottom) {
 const int MAX_TAPS = 8;
 
 // The image at `uv`, averaged over the area of the picture this pixel covers.
-// `dx` and `dy` are how far `uv` moves across one pixel; quads are upright, so
-// only dx.x and dy.y are non-zero.
+// `per_px` is how far `uv` moves across one pixel along each axis.
 //
 // One bilinear tap blends a 2x2 block of texels. That is all a pixel needs
 // down to half size; below that a single tap skips texels, and fine detail
@@ -91,9 +91,9 @@ const int MAX_TAPS = 8;
 //
 // Past MAX_TAPS the taps spread out to span the footprint instead, and skip
 // texels between them. At half size or larger this is one plain tap.
-vec4 image_color(vec2 uv, vec2 dx, vec2 dy) {
+vec4 image_color(vec2 uv, vec2 per_px) {
     vec2 size = vec2(textureSize(image_tex, 0));
-    vec2 texels = abs(vec2(dx.x, dy.y)) * size;
+    vec2 texels = abs(per_px) * size;
     ivec2 taps = clamp(ivec2(ceil(texels * 0.5)), ivec2(1), ivec2(MAX_TAPS));
     if (taps == ivec2(1)) {
         return textureLod(image_tex, uv, 0.0);
@@ -112,10 +112,6 @@ vec4 image_color(vec2 uv, vec2 dx, vec2 dy) {
 }
 
 void main() {
-    // Taken before any branch: a derivative is only defined where every
-    // fragment of the primitive runs the same code.
-    vec2 uv_dx = dFdx(v_uv);
-    vec2 uv_dy = dFdy(v_uv);
     if (v_mode == 0u) {
         out_color = vec4(srgb_to_linear(v_color.rgb), v_color.a);
     } else if (v_mode == 1u) {
@@ -130,16 +126,25 @@ void main() {
         vec4 e = texelFetch(emoji_atlas, ivec2(v_uv), 0);
         out_color = vec4(srgb_to_linear(e.rgb), e.a);
     } else if (v_mode == 3u) {
-        // Image: the sRGB texture is decoded and scaled to the quad in linear
-        // space by the sampler, so its result is already linear.
-        out_color = image_color(v_uv, uv_dx, uv_dy);
+        // Image: v_uv is the position within the rect, v_extra its width,
+        // height and corner radius, and v_color the part of the texture drawn
+        // (u0, v0, u1, v1), which the position maps onto. The sRGB texture is
+        // decoded and scaled to the quad in linear space by the sampler, so its
+        // result is already linear.
+        vec2 per_px = (v_color.zw - v_color.xy) / v_extra.xy;
+        vec4 c = image_color(v_color.xy + v_uv * per_px, per_px);
+        out_color = vec4(c.rgb, c.a * round_coverage(v_uv, v_extra.xy, v_extra.z, true));
     } else if (v_mode == 5u) {
-        // Checkerboard: v_extra.x is the square's side in pixels, counted from
-        // the rect's top-left (v_uv is rect-local); the vertex colour fills the
-        // square there and every other one, v_extra.yzw the rest.
-        ivec2 square = ivec2(floor(v_uv / v_extra.x));
-        vec3 c = ((square.x + square.y) & 1) == 0 ? v_color.rgb : v_extra.yzw;
-        out_color = vec4(srgb_to_linear(c), 1.0);
+        // A checkerboard's second colour, over its first: v_uv is the position
+        // within the rect, v_extra its width, height, corner radius and the
+        // square's side. Counted from the top-left, the squares whose
+        // coordinates sum to an odd number take the vertex colour; the rest let
+        // the first show.
+        ivec2 square = ivec2(floor(v_uv / v_extra.w));
+        float cov = ((square.x + square.y) & 1) == 1
+            ? round_coverage(v_uv, v_extra.xy, v_extra.z, true)
+            : 0.0;
+        out_color = vec4(srgb_to_linear(v_color.rgb), cov);
     } else {
         // v_extra is the rect's width, height and corner radius, then the corner
         // mask: 1 rounds the top corners, 3 all four.

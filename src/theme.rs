@@ -55,6 +55,10 @@ pub const SCROLLBAR_TROUGH_COVER: f32 = 0.05;
 /// The outline drawn around the filter field while it has the keyboard.
 pub const FOCUS_RING: u32 = 0x004D_80E6;
 
+/// How round a picture's corners are in the grid and the inspector, in logical
+/// pixels. The viewer shows a picture square, as it is.
+pub const PICTURE_RADIUS: i32 = 6;
+
 /// The drawn icons standing in for a file type. No icon theme is loaded, which
 /// would mean finding one and rasterizing its SVGs; these are shapes composed
 /// from the display list's own primitives, tinted so the three kinds are told

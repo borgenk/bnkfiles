@@ -500,33 +500,27 @@ impl Batcher<'_> {
                 key,
                 generation,
                 crop,
-            } => self.image(*rect, key, *generation, *crop),
+                radius,
+            } => self.image(*rect, key, *generation, *crop, *radius),
             DrawCmd::Checker {
                 rect,
                 square,
                 colors: [first, second],
-            } => {
-                // The first colour rides as the vertex colour, the square's side
-                // and the second colour in `extra`; uv is rect-local pixels.
-                let [r, g, b, _] = color_f32(*second);
-                let extra = [(*square).max(1) as f32, r, g, b];
-                self.quad(*rect, MODE_CHECKER, *first, [0.0; 2], extra);
-            }
+                radius,
+            } => self.checker(*rect, *square, [*first, *second], *radius),
         }
     }
 
-    /// Emit one axis-aligned quad (two triangles) into `image`'s texture, with
-    /// uv running from `[u0, v0]` at the top-left to `[u1, v1]` at the
-    /// bottom-right (`uv` is `[u0, v0, u1, v1]`). The atlases and fills pass
-    /// texel coordinates (uv advancing 1:1 with pixels); an image passes
-    /// normalised `0..1` corners so the sampler scales its native texture across
-    /// the quad.
-    fn quad_uv(
+    /// Emit one axis-aligned quad (two triangles), bound to `image`'s texture
+    /// when it names one. uv starts at `uv0` on the top-left and advances 1:1
+    /// with pixels: atlas texels for a glyph, the position within the rect for
+    /// the shapes and images that need one.
+    fn emit(
         &mut self,
         rect: Rect,
         mode: u32,
-        color: u32,
-        uv: [f32; 4],
+        color: [f32; 4],
+        uv0: [f32; 2],
         extra: [f32; 4],
         image: Option<TextureKey>,
     ) {
@@ -535,15 +529,15 @@ impl Batcher<'_> {
         }
         let (x0, y0) = (rect.x as f32, rect.y as f32);
         let (x1, y1) = ((rect.x + rect.w) as f32, (rect.y + rect.h) as f32);
-        let c = color_f32(color);
         let v = |x: f32, y: f32, u: f32, vv: f32| Vertex {
             pos: [x, y],
             uv: [u, vv],
-            color: c,
+            color,
             extra,
             mode,
         };
-        let [u0, v0, u1, v1] = uv;
+        let [u0, v0] = uv0;
+        let (u1, v1) = (u0 + rect.w as f32, v0 + rect.h as f32);
         self.vertices.extend_from_slice(&[
             v(x0, y0, u0, v0),
             v(x1, y0, u1, v0),
@@ -555,17 +549,10 @@ impl Batcher<'_> {
         self.extend_batch(image, 6);
     }
 
-    /// Emit one axis-aligned quad with texel UVs: `uv0` is the coordinate at the
-    /// quad's top-left and uv advances 1:1 with pixels. The atlas-bound path (no
-    /// per-image texture), for fills, glyphs, emoji, and rounded corners.
+    /// A quad in a solid `color` on the atlas-bound path (no per-image
+    /// texture): fills, glyphs, emoji, rounded rects and checkerboards.
     fn quad(&mut self, rect: Rect, mode: u32, color: u32, uv0: [f32; 2], extra: [f32; 4]) {
-        let uv = [
-            uv0[0],
-            uv0[1],
-            uv0[0] + rect.w as f32,
-            uv0[1] + rect.h as f32,
-        ];
-        self.quad_uv(rect, mode, color, uv, extra, None);
+        self.emit(rect, mode, color_f32(color), uv0, extra, None);
     }
 
     /// Append `count` vertices to the current batch, or open a new one when
@@ -586,9 +573,7 @@ impl Batcher<'_> {
     }
 
     fn round_rect(&mut self, rect: Rect, color: u32, radius: i32, corners: RoundedCorners) {
-        // Clamp the radius to half the shorter side so opposite corners never
-        // overlap; the shader's coverage function assumes this bound holds.
-        let r = radius.clamp(0, (rect.w / 2).min(rect.h / 2).max(0));
+        let r = corner_radius(rect, radius);
         let mask = match corners {
             RoundedCorners::Top => 1u32,
             RoundedCorners::Both => 3,
@@ -601,6 +586,18 @@ impl Batcher<'_> {
         // geometry the shader's coverage function needs.
         let extra = [rect.w as f32, rect.h as f32, r as f32, mask as f32];
         self.quad(rect, MODE_ROUND, color, [0.0; 2], extra);
+    }
+
+    /// A checkerboard as two quads whatever its size, never a fill per square:
+    /// the first colour under all of it, then the second colour's squares,
+    /// which the shader cuts from one quad. Both are rounded alike.
+    fn checker(&mut self, rect: Rect, square: i32, [first, second]: [u32; 2], radius: i32) {
+        let r = corner_radius(rect, radius);
+        self.round_rect(rect, first, r, RoundedCorners::Both);
+        // uv is the position within the rect; extra its size, corner radius and
+        // the square's side.
+        let extra = [rect.w as f32, rect.h as f32, r as f32, square.max(1) as f32];
+        self.quad(rect, MODE_CHECKER, second, [0.0; 2], extra);
     }
 
     /// Emit a run's glyph quads: the ASCII fast path, then grapheme clusters
@@ -718,7 +715,14 @@ impl Batcher<'_> {
     /// An image quad over its own texture, naming the texture for upload when
     /// the renderer does not have it yet. An image the store does not hold (not
     /// decoded yet, or evicted) draws nothing.
-    fn image(&mut self, rect: Rect, image: &ImageKey, generation: u64, crop: Option<Rect>) {
+    fn image(
+        &mut self,
+        rect: Rect,
+        image: &ImageKey,
+        generation: u64,
+        crop: Option<Rect>,
+        radius: i32,
+    ) {
         if rect.w <= 0 || rect.h <= 0 {
             return;
         }
@@ -732,10 +736,8 @@ impl Batcher<'_> {
         let Some(pixels) = self.store.get(image) else {
             return;
         };
-        // Normalised UVs, so texture() samples the crop (or the whole native
-        // texture) across the display rect (quad.frag mode 3, which ignores the
-        // vertex colour).
-        let uv = match crop {
+        // The part of the texture drawn, normalised: the crop, or all of it.
+        let texture = match crop {
             None => [0.0, 0.0, 1.0, 1.0],
             Some(c) => {
                 let (w, h) = (pixels.width.max(1) as f32, pixels.height.max(1) as f32);
@@ -754,8 +756,19 @@ impl Batcher<'_> {
         if !(self.known_images)(&key) && self.upload_queued.insert(key.clone()) {
             self.image_uploads.push(key.clone());
         }
-        self.quad_uv(rect, MODE_IMAGE, 0, uv, [0.0; 4], Some(key));
+        // As for a rounded rect, uv is the position within the rect and extra its
+        // size and corner radius; the colour slot carries the texture's part,
+        // which quad.frag maps that position onto (mode 3).
+        let r = corner_radius(rect, radius);
+        let extra = [rect.w as f32, rect.h as f32, r as f32, 0.0];
+        self.emit(rect, MODE_IMAGE, texture, [0.0; 2], extra, Some(key));
     }
+}
+
+/// `radius` held to half the rect's shorter side, so opposite corners never
+/// overlap: the shader's coverage function assumes they do not.
+fn corner_radius(rect: Rect, radius: i32) -> i32 {
+    radius.clamp(0, (rect.w / 2).min(rect.h / 2).max(0))
 }
 
 /// Pack an emoji cluster's straight-`0xAARRGGBB` raster into the color atlas.
@@ -1019,6 +1032,7 @@ mod tests {
                 key: tiny.clone(),
                 generation,
                 crop: None,
+                radius: 0,
             },
             fill,
         ];
@@ -1051,6 +1065,7 @@ mod tests {
             key: tiny.clone(),
             generation,
             crop: None,
+            radius: 0,
         }];
         let f3 = build_frame(&fonts, &images, &list, &mut cache, &|k| *k == key);
         assert_eq!(
@@ -1077,6 +1092,7 @@ mod tests {
             key: ImageKey::full("nope.png"),
             generation: 0,
             crop: None,
+            radius: 0,
         }];
         let f = build_frame(&fonts, &images, &list, &mut cache, &|_| false);
         assert!(f.vertices.is_empty());
@@ -1117,18 +1133,106 @@ mod tests {
                 w: 160,
                 h: 160,
             }),
+            radius: 0,
         }];
         let f = build_frame(&fonts, &images, &list, &mut cache, &|_| false);
         assert_eq!(f.vertices.len(), 6);
-        // The quad's top-left and bottom-right corners.
-        assert_eq!(f.vertices[0].uv, [40.0 / 240.0, 0.0]);
-        assert_eq!(f.vertices[4].uv, [200.0 / 240.0, 1.0]);
+        // The part of the texture the quad maps its pixels onto.
+        assert!(f
+            .vertices
+            .iter()
+            .all(|v| v.mode == MODE_IMAGE && v.color == [40.0 / 240.0, 0.0, 200.0 / 240.0, 1.0]));
+        // The quad's top-left and bottom-right corners, in its own pixels.
+        assert_eq!(f.vertices[0].uv, [0.0, 0.0]);
+        assert_eq!(f.vertices[4].uv, [160.0, 160.0]);
+        assert_eq!(f.vertices[0].extra, [160.0, 160.0, 0.0, 0.0], "w, h, r");
     }
 
     #[test]
-    fn a_checkerboard_is_one_quad_whatever_its_size() {
-        // Any number of squares, behind a picture of any size, is one quad the
-        // shader patterns, never a fill per square.
+    fn a_rounded_picture_rounds_its_checkerboard_alike() {
+        // A transparent picture's corners show what is under them: a square
+        // checkerboard would fill in the corners the picture rounds away.
+        let fonts = Fonts::new(&[16]).expect("default font");
+        let mut images = ImageStore::new();
+        let key = ImageKey::full("logo.png");
+        images.insert(
+            key.clone(),
+            crate::render::image::Image {
+                pixels: vec![0; 40 * 20],
+                width: 40,
+                height: 20,
+                opaque: false,
+            },
+        );
+        let generation = images.generation(&key).expect("resident");
+        let mut cache = GlyphCache::new();
+        let rect = Rect {
+            x: 5,
+            y: 5,
+            w: 200,
+            h: 100,
+        };
+        let list = vec![
+            DrawCmd::Checker {
+                rect,
+                square: 8,
+                colors: [0x0066_666b, 0x0040_4045],
+                radius: 6,
+            },
+            DrawCmd::Image {
+                rect,
+                key,
+                generation,
+                crop: None,
+                radius: 6,
+            },
+        ];
+        let f = build_frame(&fonts, &images, &list, &mut cache, &|_| false);
+        let modes: Vec<u32> = f.vertices.chunks(6).map(|q| q[0].mode).collect();
+        assert_eq!(modes, [MODE_ROUND, MODE_CHECKER, MODE_IMAGE]);
+        for quad in f.vertices.chunks(6) {
+            assert_eq!(quad[0].extra[..3], [200.0, 100.0, 6.0], "w, h, r");
+        }
+    }
+
+    #[test]
+    fn a_corner_radius_is_held_to_half_the_shorter_side() {
+        // A small picture in a thin cell: opposite corners never overlap.
+        let fonts = Fonts::new(&[16]).expect("default font");
+        let mut images = ImageStore::new();
+        let key = ImageKey::full("strip.png");
+        images.insert(
+            key.clone(),
+            crate::render::image::Image {
+                pixels: vec![0xff00_0000; 64],
+                width: 64,
+                height: 1,
+                opaque: true,
+            },
+        );
+        let generation = images.generation(&key).expect("resident");
+        let mut cache = GlyphCache::new();
+        let list = vec![DrawCmd::Image {
+            rect: Rect {
+                x: 0,
+                y: 0,
+                w: 120,
+                h: 9,
+            },
+            key,
+            generation,
+            crop: None,
+            radius: 30,
+        }];
+        let f = build_frame(&fonts, &images, &list, &mut cache, &|_| false);
+        assert_eq!(f.vertices[0].extra, [120.0, 9.0, 4.0, 0.0]);
+    }
+
+    #[test]
+    fn a_checkerboard_is_two_quads_whatever_its_size() {
+        // Any number of squares, behind a picture of any size, is the first
+        // colour and one quad of the second that the shader patterns, never a
+        // fill per square.
         let fonts = Fonts::new(&[16]).expect("default font");
         let images = ImageStore::new();
         let mut cache = GlyphCache::new();
@@ -1141,23 +1245,18 @@ mod tests {
             },
             square: 8,
             colors: [0x0066_666b, 0x0040_4045],
+            radius: 0,
         }];
         let f = build_frame(&fonts, &images, &list, &mut cache, &|_| false);
-        assert_eq!(f.vertices.len(), 6);
-        let v = &f.vertices[0];
-        assert_eq!(v.mode, MODE_CHECKER);
-        assert_eq!(v.uv, [0.0, 0.0], "uv is rect-local pixels");
-        assert_eq!(f.vertices[4].uv, [4000.0, 3000.0]);
-        assert_eq!(v.color, color_f32(0x0066_666b), "the first colour");
-        assert_eq!(
-            v.extra,
-            [
-                8.0,
-                0x40 as f32 / 255.0,
-                0x40 as f32 / 255.0,
-                0x45 as f32 / 255.0
-            ]
-        );
+        assert_eq!(f.vertices.len(), 12);
+        let (under, squares) = (&f.vertices[0], &f.vertices[6]);
+        assert_eq!(under.mode, MODE_SOLID);
+        assert_eq!(under.color, color_f32(0x0066_666b), "the first colour");
+        assert_eq!(squares.mode, MODE_CHECKER);
+        assert_eq!(squares.uv, [0.0, 0.0], "uv is rect-local pixels");
+        assert_eq!(f.vertices[10].uv, [4000.0, 3000.0]);
+        assert_eq!(squares.color, color_f32(0x0040_4045), "the second colour");
+        assert_eq!(squares.extra, [4000.0, 3000.0, 0.0, 8.0], "w, h, r, square");
     }
 
     /// A one-run display list at the regular face.

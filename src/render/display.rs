@@ -78,20 +78,23 @@ pub enum DrawCmd {
     /// that is not there draws nothing. `generation` is the store's for the image
     /// the painter saw, so new pixels under an old key are a changed frame.
     /// `crop` is the part of the image drawn, in its own pixels; `None` draws all
-    /// of it.
+    /// of it. `radius` rounds all four corners, anti-aliased; 0 leaves them
+    /// square.
     Image {
         rect: Rect,
         key: ImageKey,
         generation: u64,
         crop: Option<Rect>,
+        radius: i32,
     },
     /// A checkerboard of `square`-pixel squares filling `rect`, the first
     /// colour at its top-left corner: what shows through a picture's
-    /// transparent parts.
+    /// transparent parts. `radius` rounds its corners as the picture's are.
     Checker {
         rect: Rect,
         square: i32,
         colors: [u32; 2],
+        radius: i32,
     },
 }
 
@@ -338,6 +341,7 @@ mod tests {
             key: ImageKey::full("photo.png"),
             generation,
             crop,
+            radius: 0,
         };
         assert!(damage(&[image(1, None)], &[image(1, None)], W, H).is_empty());
         assert_eq!(

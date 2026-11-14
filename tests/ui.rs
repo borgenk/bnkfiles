@@ -1093,6 +1093,63 @@ fn the_inspector_shows_the_picture_under_the_cursor_and_the_folder_without_one()
     assert_quiet(&rig);
 }
 
+/// Whether picture `i`'s corners are cut: each corner pixel shows what is
+/// behind it, while the edge as far along as the theme's `PICTURE_RADIUS` is
+/// the picture's own colour.
+fn corners_are_round(shot: &rig::Shot, i: usize) -> bool {
+    const RADIUS: usize = 6;
+    let colour = colour_of(i);
+    let near = |p: [u8; 3]| p.iter().zip(colour).all(|(a, b)| a.abs_diff(b) <= 2);
+    let (x, y, w, h) = drawn_box(shot, i);
+    let (right, bottom) = (x + w - 1, y + h - 1);
+    let edges = [
+        (x + RADIUS, y),
+        (right - RADIUS, y),
+        (x + RADIUS, bottom),
+        (right - RADIUS, bottom),
+    ];
+    assert!(
+        edges.iter().all(|&(ex, ey)| near(shot.pixel(ex, ey))),
+        "picture {i}'s edges run to its corners: {}",
+        shot.path.display()
+    );
+    [(x, y), (right, y), (x, bottom), (right, bottom)]
+        .iter()
+        .all(|&(cx, cy)| !near(shot.pixel(cx, cy)))
+}
+
+#[test]
+#[ignore = "needs a headless compositor and a GPU; run with `make test-ui`"]
+fn pictures_have_round_corners_in_the_inspector_and_the_grid_and_square_in_the_viewer() {
+    // The list draws no thumbnails, so picture 0's colour is the inspector's
+    // preview alone; once the inspector closes, it is the grid's cell alone.
+    let mut rig = Rig::start("corners", LIST, |dir| small_pictures(dir, 3));
+    rig.ready();
+    rig.input.tap(key::I);
+    rig.wait("the inspector", |p| p.inspector && p.idle());
+    rig.drain(Duration::from_millis(200));
+    let shot = rig.screenshot("inspector");
+    assert!(corners_are_round(&shot, 0), "{}", shot.path.display());
+
+    rig.input.tap(key::I);
+    rig.wait("the inspector hidden", |p| !p.inspector);
+    rig.input.tap(key::V);
+    rig.wait("the grid", |p| p.mode == "grid" && p.idle());
+    rig.drain(Duration::from_millis(300));
+    let shot = rig.screenshot("grid");
+    // The cell under the cursor has its ring around it, the next one nothing.
+    for i in 0..2 {
+        assert!(corners_are_round(&shot, i), "{}", shot.path.display());
+    }
+
+    rig.input.tap(key::ENTER);
+    rig.wait("the picture", |p| p.mode == "viewer" && p.shown == Some(0));
+    rig.drain(Duration::from_millis(300));
+    let shot = rig.screenshot("viewer");
+    assert!(!corners_are_round(&shot, 0), "{}", shot.path.display());
+    assert_quiet(&rig);
+}
+
 #[test]
 #[ignore = "needs a headless compositor and a GPU; run with `make test-ui`"]
 fn a_narrowing_window_drops_the_inspector_before_the_sidebar() {

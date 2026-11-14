@@ -1724,6 +1724,7 @@ mod tests {
             key: ImageKey::full(name),
             generation: 7,
             crop: None,
+            radius: 0,
         };
         let list = vec![image("drawn.png", 0), image("dropped.png", 100)];
         let undrawn = [TextureKey {

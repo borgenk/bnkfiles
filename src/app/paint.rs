@@ -32,9 +32,9 @@ use crate::theme::{
     BUTTON_HOVER, CHECKER_DARK, CHECKER_LIGHT, CONTENT_BG, FOCUS_RING, GRID_CURSOR, GRID_SELECT,
     GRID_SELECT_IDLE, HEADER_BG, ICON_DIR, ICON_FILE, ICON_IMAGE, INSPECTOR_BG, INSPECTOR_TOP_BG,
     NOTICE_ERROR, NOTICE_ERROR_BG, NOTICE_INFO, NOTICE_WARNING, NOTICE_WARNING_BG, OVERLAY_BG,
-    ROW_CURSOR, ROW_SELECT, ROW_SELECT_IDLE, SCROLLBAR, SCROLLBAR_COVER, SCROLLBAR_HOVER_COVER,
-    SCROLLBAR_TROUGH_COVER, SIDEBAR_BG, SIDEBAR_TOP_BG, STATUS_BG, SURFACE, TEXT_DIM,
-    TEXT_DISABLED, TEXT_FG,
+    PICTURE_RADIUS, ROW_CURSOR, ROW_SELECT, ROW_SELECT_IDLE, SCROLLBAR, SCROLLBAR_COVER,
+    SCROLLBAR_HOVER_COVER, SCROLLBAR_TROUGH_COVER, SIDEBAR_BG, SIDEBAR_TOP_BG, STATUS_BG, SURFACE,
+    TEXT_DIM, TEXT_DISABLED, TEXT_FG,
 };
 use crate::unreadable::{Panel, Style};
 
@@ -214,7 +214,7 @@ impl State {
             w: (img.width as f32 * scale).round() as i32,
             h: (img.height as f32 * scale).round() as i32,
         };
-        self.paint_picture(list, rect, key, None);
+        self.paint_picture(list, rect, key, None, 0);
     }
 
     /// What the framed viewer has around the picture: the sidebar as it was in
@@ -581,6 +581,7 @@ impl State {
         let grid = self.grid_layout();
         let masonry = self.masonry_now();
         let ring = self.scale().px(3);
+        let radius = self.scale().px(PICTURE_RADIUS);
         let (ox, oy) = (layout.content.x, layout.content.y);
         let shown = grid.cells_overlapping(self.rows.len(), 0.0, layout.content.h as f32);
 
@@ -597,14 +598,35 @@ impl State {
             if let Some(color) = self.row_highlight(row, GRID_SELECT, GRID_SELECT_IDLE, GRID_CURSOR)
             {
                 // Around the cell rather than over it, so a picture filling the
-                // cell leaves the ring whole.
+                // cell leaves the ring whole, and curved with the picture's
+                // corners: the ring's colour, then the cell's own background
+                // over all but its rim. The background stops a pixel inside the
+                // cell, so the picture's anti-aliased corners blend over the
+                // ring's colour alone; an edge both shared would let the
+                // background show through as a dark seam.
                 let around = Rect {
                     x: x - ring,
                     y: y - ring,
                     w: w + 2 * ring,
                     h: h + 2 * ring,
                 };
-                outline(list, around, ring, color);
+                list.push(DrawCmd::RoundRect {
+                    rect: around,
+                    color,
+                    radius: radius + ring,
+                    corners: RoundedCorners::Both,
+                });
+                list.push(DrawCmd::RoundRect {
+                    rect: Rect {
+                        x: x + 1,
+                        y: y + 1,
+                        w: w - 2,
+                        h: h - 2,
+                    },
+                    color: CONTENT_BG,
+                    radius: radius - 1,
+                    corners: RoundedCorners::Both,
+                });
             }
             // A picture shows its thumbnail once one has decoded; everything else
             // shows the icon its kind gets, drawn large in the middle of the cell.
@@ -630,7 +652,7 @@ impl State {
                     } else {
                         (cell, Some(grid::cover_crop(cell, t.width, t.height)))
                     };
-                    self.paint_picture(list, rect, key, crop);
+                    self.paint_picture(list, rect, key, crop, radius);
                 }
                 None => {
                     let side = w.min(h).min(m.thumb) / 3;
@@ -1166,9 +1188,12 @@ impl State {
             w: inner_w,
             h: inner_w * 3 / 4,
         };
-        list.push(DrawCmd::Fill {
+        let radius = scale.px(PICTURE_RADIUS);
+        list.push(DrawCmd::RoundRect {
             rect: well,
             color: SURFACE,
+            radius,
+            corners: RoundedCorners::Both,
         });
         let picture = match (&subject, self.mode) {
             (_, ViewMode::Viewer) => self
@@ -1195,7 +1220,7 @@ impl State {
                     w,
                     h,
                 };
-                self.paint_picture(list, rect, key, None);
+                self.paint_picture(list, rect, key, None, radius);
             }
             (_, Subject::One { entry, .. }) => {
                 let side = well.h / 3;
@@ -1382,9 +1407,16 @@ impl State {
 
     /// A picture from the store drawn into `rect`, or the `crop` of it, over a
     /// checkerboard where it has transparent parts, so they read as transparent
-    /// rather than as whatever is behind. Nothing when the store does not hold
-    /// it.
-    fn paint_picture(&self, list: &mut DisplayList, rect: Rect, key: ImageKey, crop: Option<Rect>) {
+    /// rather than as whatever is behind. Both have corners of `radius`. Nothing
+    /// when the store does not hold it.
+    fn paint_picture(
+        &self,
+        list: &mut DisplayList,
+        rect: Rect,
+        key: ImageKey,
+        crop: Option<Rect>,
+        radius: i32,
+    ) {
         let (Some(generation), Some(image)) = (self.store.generation(&key), self.store.get(&key))
         else {
             return;
@@ -1394,6 +1426,7 @@ impl State {
                 rect,
                 square: self.scale().px(CHECKER_SQUARE).max(1),
                 colors: [CHECKER_LIGHT, CHECKER_DARK],
+                radius,
             });
         }
         list.push(DrawCmd::Image {
@@ -1401,6 +1434,7 @@ impl State {
             key,
             generation,
             crop,
+            radius,
         });
     }
 
