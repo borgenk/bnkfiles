@@ -7,7 +7,7 @@
 
 use std::time::{Duration, Instant};
 
-use crate::app::{paint, Focus, State, ViewMode};
+use crate::app::{Focus, State, ViewMode};
 use crate::explorer::{contains, segment_at};
 use crate::keymap::{self, Command, KeyAction};
 use crate::platform::error::{Error, Result};
@@ -16,7 +16,7 @@ use crate::platform::geom::Rect;
 use crate::platform::protocol::{
     wl_keyboard, wl_pointer, wl_seat, wp_cursor_shape_device_v1, wp_cursor_shape_manager_v1,
 };
-use crate::platform::scroll;
+use crate::platform::scroll::{self, Lane};
 use crate::platform::wire::{Arg, Reader};
 use crate::prompt::{Prompt, TextField};
 use crate::sidebar::Row;
@@ -39,10 +39,9 @@ const BTN_BACK: u32 = 0x116;
 /// Accumulated scroll (in wl_fixed units) that makes one step. A classic wheel
 /// notch is ~10-15, so this advances about one image per notch.
 const SCROLL_NOTCH: f64 = 10.0;
-/// Logical pixels the grid scrolls per wheel notch.
-const GRID_SCROLL_STEP: f32 = 120.0;
-/// Rows the detail list scrolls per wheel notch.
-const LIST_SCROLL_ROWS: f32 = 3.0;
+/// Pixels the explorer scrolls per pixel of wheel or touchpad travel. A wheel
+/// notch reports about 15, so a notch scrolls about 60 logical pixels.
+const SCROLL_FACTOR: f32 = 4.0;
 /// A second press within this long is a double-click.
 const DOUBLE_CLICK: Duration = Duration::from_millis(400);
 /// Key repeat, until the compositor's `repeat_info` says otherwise.
@@ -758,7 +757,14 @@ impl State {
     fn on_left_button(&mut self, pressed: bool) {
         if !pressed {
             self.dragging = false;
-            self.explorer_bar.release();
+            if self.dragging_bar() {
+                // A drag holds the bar wide wherever the pointer went; let go
+                // of away from the lane, it shrinks back.
+                self.explorer_bar.release();
+                let near = self.bar_near(self.pointer_pos.0, self.pointer_pos.1);
+                self.explorer_bar.set_near(near);
+                self.dirty = true;
+            }
             self.apply_cursor();
             return;
         }
@@ -772,11 +778,8 @@ impl State {
             self.menu_click(px, py);
             return;
         }
-        // A press in the scrollbar's lane grabs its thumb, whatever the view holds.
-        if self.mode.is_explorer()
-            && self.bar_near(self.pointer_pos.0, self.pointer_pos.1)
-            && self.press_bar()
-        {
+        // A press on the scrollbar is the bar's, whatever the view holds there.
+        if self.press_bar() {
             self.apply_cursor();
             return;
         }
@@ -972,10 +975,11 @@ impl State {
 
     /// Apply a pointer frame's worth of scroll.
     ///
-    /// A discrete wheel gives exact notch counts (one step each, no drift); a
-    /// continuous source (a touchpad) falls back to the accumulator. Committing per
-    /// frame means a multi-notch flick renders only its final image, not every step
-    /// on the way.
+    /// The explorer scrolls by the distance the wheel or the touchpad reports.
+    /// The viewer steps a picture at a time: a discrete wheel gives exact notch
+    /// counts (one step each, no drift), and a continuous source (a touchpad)
+    /// falls back to the accumulator. Committing per frame means a multi-notch
+    /// flick renders only its final position, not every step on the way.
     fn commit_scroll(&mut self) {
         // wl_pointer.frame also ends motion and button groups; those are not scroll.
         if self.scroll_notches == 0 && self.scroll_v == 0.0 {
@@ -1009,31 +1013,19 @@ impl State {
             self.scroll_source,
             wl_pointer::AXIS_SOURCE_FINGER | wl_pointer::AXIS_SOURCE_CONTINUOUS
         );
-        let scale = self.scale();
+        let (px, py) = (self.pointer_pos.0 as f32, self.pointer_pos.1 as f32);
         match self.mode {
-            ViewMode::Grid => {
-                let step_px = scale.px(GRID_SCROLL_STEP as i32) as f32;
-                if step != 0 {
-                    self.scroll_explorer(step as f32 * step_px);
-                } else if continuous {
-                    self.scroll_explorer(self.scroll_v as f32 * scale.px(4) as f32);
-                }
-            }
-            ViewMode::List => {
-                let row = self.explorer_layout().row as f32;
-                if step != 0 {
-                    self.scroll_explorer(step as f32 * row * LIST_SCROLL_ROWS);
-                } else if continuous {
-                    self.scroll_explorer(self.scroll_v as f32 * scale.px(2) as f32);
+            // The wheel scrolls what is under the pointer. Over the sidebar, the
+            // header or the inspector, none of which scrolls, it does nothing.
+            ViewMode::Grid | ViewMode::List => {
+                if self.content_rect().is_some_and(|c| contains(c, px, py)) {
+                    self.scroll_explorer(self.to_dev(self.scroll_v) as f32 * SCROLL_FACTOR);
                 }
             }
             // Off the canvas, over the framed viewer's sidebar or header, the
             // wheel does nothing, as a press there does nothing: a zoom there
             // would be anchored at a point that is not on the picture.
-            ViewMode::Viewer
-                if !self.canvas().is_some_and(|c| {
-                    contains(c, self.pointer_pos.0 as f32, self.pointer_pos.1 as f32)
-                }) => {}
+            ViewMode::Viewer if !self.canvas().is_some_and(|c| contains(c, px, py)) => {}
             ViewMode::Viewer => {
                 let ctrl = self.xkb.ctrl_active();
                 if step != 0 {
@@ -1077,21 +1069,16 @@ impl State {
         self.explorer_bar.grab().is_some()
     }
 
-    /// Whether `(x, y)` is within the bar's proximity lane at the content's right
-    /// edge: beside the track, not above it in the header, where the layout
-    /// button sits in the same strip.
+    /// Whether `(x, y)` is in the zone that grows the bar: beside its track, in
+    /// what the explorer scrolls, and only while there is anything to scroll.
     fn bar_near(&self, x: f64, y: f64) -> bool {
-        let Some(content) = self.scrolled_rect() else {
+        let Some(lane) = self.bar_lane() else {
             return false;
         };
-        let Some(track) = self.bar_track() else {
-            return false;
-        };
-        y >= content.y as f64
-            && y < (content.y + content.h) as f64
-            && x >= (track.x + track.w - self.scale().px(paint::BAR_LANE)) as f64
-            // Not past the content's right edge: the inspector may be there.
-            && x < (content.x + content.w) as f64
+        contains(lane.zone, x as f32, y as f32)
+            && self
+                .bar_extent()
+                .is_some_and(|(content, viewport, _)| scroll::scrollable(content, viewport))
     }
 
     /// The scrollable content, viewport, and scroll of the active layout, in device
@@ -1114,30 +1101,30 @@ impl State {
         })
     }
 
-    /// Grab the thumb under the pointer. Returns whether it took it: a press in the
-    /// lane but off the thumb is not a grab (and falls through to the view).
+    /// A press in the bar's grab band: take the thumb under the pointer, or, on
+    /// the empty track, put the thumb's middle under the pointer and take it
+    /// there, so a click jumps and holding on scrubs. Returns whether the press
+    /// was the bar's: off the band, or with nothing to scroll, it is the view's.
     fn press_bar(&mut self) -> bool {
-        let (Some((content, viewport, scroll)), Some(track)) =
-            (self.bar_extent(), self.bar_track())
-        else {
+        let (px, py) = (self.pointer_pos.0 as f32, self.pointer_pos.1 as f32);
+        let Some(lane) = self.bar_lane().filter(|lane| contains(lane.grab, px, py)) else {
             return false;
         };
-        let Some(thumb) = scroll::thumb(
-            track,
-            viewport,
-            content,
-            scroll,
-            self.scale().px(paint::BAR_MIN_THUMB),
-        ) else {
+        let Some((content, viewport, at)) = self.bar_extent() else {
             return false;
         };
-        let y = self.pointer_pos.1 as i32;
-        if y < thumb.y || y >= thumb.y + thumb.h {
+        let Some(thumb) = lane.thumb(viewport, content, at) else {
             return false;
-        }
-        // Remember where inside the thumb it was taken, so it tracks the pointer
-        // instead of snapping its top to it.
-        self.explorer_bar.press(y - thumb.y);
+        };
+        let y = py as i32;
+        let grab = if y >= thumb.y && y < thumb.y + thumb.h {
+            // On the thumb, it keeps where it was taken, so it does not jump.
+            y - thumb.y
+        } else {
+            thumb.h / 2
+        };
+        self.explorer_bar.press(grab);
+        self.drag_bar(y);
         self.dirty = true;
         true
     }
@@ -1145,32 +1132,20 @@ impl State {
     /// Carry a live thumb drag: the scroll that puts the thumb's top where the
     /// pointer (less the grab offset) now is.
     fn drag_bar(&mut self, y: i32) {
-        let (Some((content, viewport, _)), Some(track)) = (self.bar_extent(), self.bar_track())
+        let (Some(lane), Some((content, viewport, at)), Some(grab)) =
+            (self.bar_lane(), self.bar_extent(), self.explorer_bar.grab())
         else {
             return;
         };
-        let (Some(grab), Some(thumb_h)) = (self.explorer_bar.grab(), self.thumb_height()) else {
+        let Some(thumb) = lane.thumb(viewport, content, at) else {
             return;
         };
-        let scroll = scroll::scroll_at_thumb(track, thumb_h, viewport, content, y - grab) as f32;
+        let to = scroll::scroll_at_thumb(lane.track, thumb.h, viewport, content, y - grab) as f32;
         match self.mode {
-            ViewMode::Grid => self.grid_scroll = scroll,
-            _ => self.list_scroll = scroll,
+            ViewMode::Grid => self.grid_scroll = to,
+            _ => self.list_scroll = to,
         }
         self.dirty = true;
-    }
-
-    fn thumb_height(&self) -> Option<i32> {
-        let (content, viewport, scroll) = self.bar_extent()?;
-        let track = self.bar_track()?;
-        scroll::thumb(
-            track,
-            viewport,
-            content,
-            scroll,
-            self.scale().px(paint::BAR_MIN_THUMB),
-        )
-        .map(|t| t.h)
     }
 
     /// What the explorer's scrollbar scrolls: the grid's whole region, or the
@@ -1185,19 +1160,11 @@ impl State {
         })
     }
 
-    /// The scrollbar's track: a strip down the right edge of the entry region, not
-    /// of the window, so it does not overlap the header or the status bar.
-    pub(super) fn bar_track(&self) -> Option<Rect> {
-        let content = self.scrolled_rect()?;
-        let scale = self.scale();
-        let width = scale.px(paint::BAR_WIDTH);
-        let margin = scale.px(paint::BAR_MARGIN);
-        Some(Rect {
-            x: content.x + content.w - width - margin,
-            y: content.y + margin,
-            w: width,
-            h: (content.h - 2 * margin).max(1),
-        })
+    /// The scrollbar's lane down the right edge of the entry region, not of the
+    /// window, so it does not overlap the header, the list's headings or the
+    /// inspector.
+    pub(super) fn bar_lane(&self) -> Option<Lane> {
+        Some(Lane::new(self.scrolled_rect()?, self.scale()))
     }
 
     // ---- cursor ----------------------------------------------------------

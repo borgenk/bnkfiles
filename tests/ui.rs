@@ -316,6 +316,59 @@ fn the_mouse_selects_a_cell_and_the_wheel_scrolls() {
 
 #[test]
 #[ignore = "needs a headless compositor and a GPU; run with `make test-ui`"]
+fn the_wheel_scrolls_what_is_under_it_and_a_press_on_the_track_jumps_there() {
+    let mut rig = Rig::start("scroll-under-pointer", GRID, |dir| small_pictures(dir, 60));
+    let ready = rig.ready();
+    assert_eq!(ready.scroll, Some(0));
+
+    // Over the sidebar, which does not scroll, the wheel leaves the grid be.
+    rig.input.move_to(190 + 95, 400, rig::OUTPUT);
+    rig.input.wheel(3);
+    let still = rig.drain(Duration::from_millis(300));
+    assert_eq!(
+        still.scroll,
+        Some(0),
+        "the wheel over the sidebar scrolled the grid"
+    );
+
+    // Over the grid it scrolls the grid, and leaves the cursor where it is.
+    rig.input.move_to(640, 400, rig::OUTPUT);
+    rig.input.wheel(1);
+    let wheeled = rig.wait("the wheel to scroll the grid", |p| {
+        p.scroll > Some(0) && p.idle()
+    });
+    assert_eq!(
+        (wheeled.lead, wheeled.selected),
+        (ready.lead, ready.selected)
+    );
+
+    // A press at the foot of the bar's empty track, at the content's right
+    // edge: the thumb jumps there, which is the end of the grid, and no cell
+    // under the press is touched.
+    let (right, foot) = (190 + 900 - 2, 73 + 600 - 5);
+    rig.input.click(right, foot, rig::OUTPUT);
+    let jumped = rig.wait("the press to jump to the end", |p| {
+        p.scroll > wheeled.scroll && p.idle()
+    });
+    assert_eq!(
+        (jumped.lead, jumped.selected),
+        (ready.lead, ready.selected),
+        "the press was the bar's, not a cell's"
+    );
+    rig.drain(Duration::from_millis(300));
+    let shot = rig.screenshot("jumped-to-the-end");
+    for i in 56..60 {
+        assert!(
+            shot.count_near(colour_of(i), 2) >= DRAWN,
+            "picture {i} on the last row should show: {}",
+            shot.path.display()
+        );
+    }
+    assert_quiet(&rig);
+}
+
+#[test]
+#[ignore = "needs a headless compositor and a GPU; run with `make test-ui`"]
 fn a_grid_row_scrolled_up_goes_under_the_header_not_over_it() {
     let mut rig = Rig::start("grid-under-header", GRID, |dir| small_pictures(dir, 60));
     let ready = rig.ready();
@@ -1584,11 +1637,11 @@ fn a_click_on_a_heading_beside_the_scrollbar_sorts_rather_than_scrolls() {
     let ready = rig.ready();
     assert_eq!(ready.sort, "name:asc");
     rig.input.click(1075, 73 + 44 + 14, rig::OUTPUT);
-    let after = rig.wait("the click to land", |p| p.frame > ready.frame && p.idle());
-    assert_eq!(
-        after.sort, "modified:desc",
-        "the heading should take the click"
-    );
+    // Waited for by the sort itself: the scrollbar's fade after the load
+    // presents frames of its own, and one of those may come before the click.
+    rig.wait("the heading to take the click", |p| {
+        p.sort == "modified:desc" && p.idle()
+    });
     assert_quiet(&rig);
 }
 

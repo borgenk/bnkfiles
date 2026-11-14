@@ -87,6 +87,9 @@ pub struct Probe {
     pub notice: Option<String>,
     /// How many of the sidebar's places are known to be gone.
     pub gone: usize,
+    /// How far the list or the grid is scrolled, in device pixels; `None` in
+    /// the viewer.
+    pub scroll: Option<i32>,
     pub dir: String,
 }
 
@@ -133,6 +136,7 @@ impl Probe {
                 "unreadable" => probe.unreadable = (value != "-").then(|| value.to_string()),
                 "notice" => probe.notice = (value != "-").then(|| value.to_string()),
                 "gone" => probe.gone = value.parse().ok()?,
+                "scroll" => probe.scroll = value.parse().ok(),
                 _ => {}
             }
         }

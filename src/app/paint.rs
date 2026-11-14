@@ -32,8 +32,9 @@ use crate::theme::{
     BUTTON_HOVER, CHECKER_DARK, CHECKER_LIGHT, CONTENT_BG, FOCUS_RING, GRID_CURSOR, GRID_SELECT,
     GRID_SELECT_IDLE, HEADER_BG, ICON_DIR, ICON_FILE, ICON_IMAGE, INSPECTOR_BG, INSPECTOR_TOP_BG,
     NOTICE_ERROR, NOTICE_ERROR_BG, NOTICE_INFO, NOTICE_WARNING, NOTICE_WARNING_BG, OVERLAY_BG,
-    ROW_CURSOR, ROW_SELECT, ROW_SELECT_IDLE, SCROLLBAR, SIDEBAR_BG, SIDEBAR_TOP_BG, STATUS_BG,
-    SURFACE, TEXT_DIM, TEXT_DISABLED, TEXT_FG,
+    ROW_CURSOR, ROW_SELECT, ROW_SELECT_IDLE, SCROLLBAR, SCROLLBAR_COVER, SCROLLBAR_HOVER_COVER,
+    SCROLLBAR_TROUGH_COVER, SIDEBAR_BG, SIDEBAR_TOP_BG, STATUS_BG, SURFACE, TEXT_DIM,
+    TEXT_DISABLED, TEXT_FG,
 };
 use crate::unreadable::{Panel, Style};
 
@@ -66,14 +67,6 @@ fn outline(list: &mut DisplayList, rect: Rect, width: i32, color: u32) {
 /// The side of a square of the checkerboard behind a transparent picture, in
 /// logical pixels.
 const CHECKER_SQUARE: i32 = 8;
-
-/// The scrollbar's resting width, how far it sits from the edge, the width of the
-/// lane the pointer has to enter to wake it, and the shortest its thumb may get.
-/// Logical pixels.
-pub(super) const BAR_WIDTH: i32 = 10;
-pub(super) const BAR_MARGIN: i32 = 3;
-pub(super) const BAR_LANE: i32 = 28;
-pub(super) const BAR_MIN_THUMB: i32 = 32;
 
 /// The help overlay, one line each. Every action the explorer has is reachable
 /// from the keyboard, and this is where that is written down.
@@ -1946,9 +1939,10 @@ impl State {
 
     // ---- the scrollbar ---------------------------------------------------
 
-    /// The overlay scrollbar: a thumb over the content's right edge, lit by a
-    /// scroll and faded out after it, grown into something grabbable when the
-    /// pointer comes near. Drawn only while it has any light in it at all.
+    /// The overlay scrollbar: a rounded thumb over the content's right edge, lit
+    /// by a scroll and faded out after it, grown into something grabbable over a
+    /// faint trough when the pointer comes near. Drawn only while it has any
+    /// light in it and the content anything to scroll.
     fn paint_scrollbar(
         &self,
         list: &mut DisplayList,
@@ -1958,31 +1952,43 @@ impl State {
         scroll_y: i32,
     ) {
         let lit = bar.lit();
-        if lit <= 0.0 || !scroll::scrollable(content, viewport) {
+        if lit <= 0.0 {
             return;
         }
-        let Some(track) = self.bar_track() else {
+        let Some(lane) = self.bar_lane() else {
             return;
         };
-        let min_thumb = self.scale().px(BAR_MIN_THUMB);
-        let Some(thumb) = scroll::thumb(track, viewport, content, scroll_y, min_thumb) else {
+        let Some(full) = lane.thumb(viewport, content, scroll_y) else {
             return;
         };
-        // The bar grows from a thin resting indicator to the full grabbable slider.
-        let thin = (track.w as f32 * 0.45).round() as i32;
-        let w = thin + ((track.w - thin) as f32 * bar.wide()).round() as i32;
         // The display list draws only opaque fills, so a translucent bar blends
-        // itself against the surface it is known to sit on, and its fade is that
-        // blend falling back to the background.
-        let color = pixel::tint(CONTENT_BG, SCROLLBAR, lit * 0.85);
-        list.push(DrawCmd::Fill {
+        // itself over the panel it is known to sit on, and its fade is that
+        // blend falling back to the panel.
+        let tint = |cover: f32| pixel::tint(CONTENT_BG, SCROLLBAR, cover * lit);
+        // The bar grows out of the content's edge: the thumb keeps its right
+        // edge and widens leftward, and the trough shows under it as it goes.
+        let grown = bar.wide();
+        if grown > 0.0 {
+            list.push(DrawCmd::Fill {
+                rect: lane.track,
+                color: tint(SCROLLBAR_TROUGH_COVER * grown),
+            });
+        }
+        let scale = self.scale();
+        let (thin, wide) = (scale.px(scroll::THIN), scale.px(scroll::WIDE));
+        let w = thin + ((wide - thin) as f32 * grown).round() as i32;
+        // The thumb lifts as it grows, so a bar that is only reporting a scroll
+        // reads quieter than one asking to be grabbed.
+        let cover = SCROLLBAR_COVER + (SCROLLBAR_HOVER_COVER - SCROLLBAR_COVER) * grown;
+        list.push(DrawCmd::RoundRect {
             rect: Rect {
-                x: track.x + (track.w - w),
-                y: thumb.y,
+                x: full.x + full.w - w,
                 w,
-                h: thumb.h,
+                ..full
             },
-            color,
+            color: tint(cover),
+            radius: w / 2,
+            corners: RoundedCorners::Both,
         });
     }
 

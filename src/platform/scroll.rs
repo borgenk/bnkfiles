@@ -11,7 +11,7 @@
 
 use std::time::{Duration, Instant};
 
-use crate::platform::geom::Rect;
+use crate::platform::geom::{Rect, Scale};
 
 /// The largest valid scroll: 0 when the whole content fits the viewport.
 pub fn max_scroll(content: i32, viewport: i32) -> i32 {
@@ -51,6 +51,69 @@ pub fn scroll_at_thumb(track: Rect, thumb_h: i32, viewport: i32, content: i32, t
     }
     let offset = (top - track.y).clamp(0, travel) as i64;
     (offset * max as i64 / travel as i64) as i32
+}
+
+/// The bar's measures, in logical pixels. The thumb rests [`THIN`] wide and grows
+/// to [`WIDE`] when the pointer comes within [`NEAR`] of its lane, keeping its right
+/// edge [`INSET`] in from the view's, which is where a maximized window's pointer
+/// lands. [`MIN_THUMB`] is the shortest it gets, so a long listing still leaves
+/// something to grab.
+pub const THIN: i32 = 4;
+pub const WIDE: i32 = 10;
+pub const NEAR: i32 = 24;
+pub const INSET: i32 = 3;
+pub const MIN_THUMB: i32 = 30;
+
+/// Where a scrolled view's bar is drawn and where the pointer finds it, from the one
+/// rectangle the view scrolls in, so the bar is grabbable exactly where it shows.
+///
+/// ```text
+///          zone ┌──────────────────┐
+///               │ NEAR     grab ┌──┼──┐
+///               │               │track│ INSET
+///               │               │  │  │
+///               └───────────────┴──┴──┘ view's right edge
+/// ```
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Lane {
+    /// The thumb's lane: the view's full height, [`WIDE`] across, inset from its
+    /// right edge.
+    pub track: Rect,
+    /// Where a press takes the bar: the track and the inset out to the view's edge,
+    /// so a press at the very edge still lands on it.
+    pub grab: Rect,
+    /// Where the pointer grows the bar: the grab band and [`NEAR`] of slack to its
+    /// left, so the bar meets the pointer before the pointer has to aim.
+    pub zone: Rect,
+    min_thumb: i32,
+}
+
+impl Lane {
+    /// The lane down the right edge of `view`, at `scale`.
+    pub fn new(view: Rect, scale: Scale) -> Lane {
+        let right = view.x + view.w;
+        let track_x = right - scale.px(INSET) - scale.px(WIDE);
+        let from = |x: i32| Rect {
+            x,
+            y: view.y,
+            w: (right - x).max(0),
+            h: view.h,
+        };
+        Lane {
+            track: Rect {
+                w: scale.px(WIDE),
+                ..from(track_x)
+            },
+            grab: from(track_x),
+            zone: from(track_x - scale.px(NEAR)),
+            min_thumb: scale.px(MIN_THUMB),
+        }
+    }
+
+    /// The full-width thumb for this content and scroll, or `None` when it fits.
+    pub fn thumb(&self, viewport: i32, content: i32, scroll: i32) -> Option<Rect> {
+        thumb(self.track, viewport, content, scroll, self.min_thumb)
+    }
 }
 
 /// How long the bar stays lit after the scroll that woke it, before it fades.
@@ -450,6 +513,40 @@ mod tests {
         bar.release();
         let (lit, wide) = advance(&mut bar, start + Duration::from_millis(1_500), 400);
         assert_eq!((lit, wide), (0.0, 0.0), "and it goes once the drag ends");
+    }
+
+    /// The lane at 2×: its track runs the view's whole height, a press at the view's
+    /// last pixel column takes the bar while one past it does not (that is the next
+    /// panel's), and the zone reaches `NEAR` further left than the grab band.
+    #[test]
+    fn the_lane_runs_the_views_height_and_is_grabbed_out_to_its_edge() {
+        let view = Rect {
+            x: 100,
+            y: 50,
+            w: 600,
+            h: 400,
+        };
+        let lane = Lane::new(view, Scale::from_120(240));
+        let right = view.x + view.w;
+        assert_eq!(
+            lane.track,
+            Rect {
+                x: right - 2 * (INSET + WIDE),
+                y: view.y,
+                w: 2 * WIDE,
+                h: view.h,
+            }
+        );
+        let holds = |r: Rect, x: i32| x >= r.x && x < r.x + r.w;
+        assert!(holds(lane.grab, right - 1), "the view's last column grabs");
+        assert!(!holds(lane.grab, right), "past the view is another panel's");
+        assert!(!holds(lane.grab, lane.track.x - 1));
+        assert_eq!(lane.zone.x, lane.track.x - 2 * NEAR);
+        assert_eq!(lane.zone.x + lane.zone.w, right);
+        assert_eq!((lane.grab.y, lane.grab.h), (view.y, view.h));
+        // A press at the track's foot can reach the thumb at the content's end.
+        let thumb = lane.thumb(400, 1600, 1200).expect("scrollable");
+        assert_eq!(thumb.y + thumb.h, view.y + view.h);
     }
 
     #[test]

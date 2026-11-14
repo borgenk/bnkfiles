@@ -44,9 +44,14 @@ pub const ROW_SELECT: u32 = 0x0038_4C73;
 pub const ROW_SELECT_IDLE: u32 = 0x0032_3644;
 /// The row the keyboard is on, when that row is not selected.
 pub const ROW_CURSOR: u32 = 0x002A_2B31;
-/// The overlay scrollbar's thumb, blended against what it sits on (see
-/// `platform::pixel::tint`) as it fades.
-pub const SCROLLBAR: u32 = 0x00C8_C8CE;
+/// The overlay scrollbar's ink, and how much of it is blended over the panel
+/// behind (see `platform::pixel::tint`): the resting thumb, the thumb once the
+/// pointer has grown it, and the trough under a grown thumb. Its fade is these
+/// falling to nothing.
+pub const SCROLLBAR: u32 = 0x00CF_D8E3;
+pub const SCROLLBAR_COVER: f32 = 0.20;
+pub const SCROLLBAR_HOVER_COVER: f32 = 0.36;
+pub const SCROLLBAR_TROUGH_COVER: f32 = 0.05;
 /// The outline drawn around the filter field while it has the keyboard.
 pub const FOCUS_RING: u32 = 0x004D_80E6;
 
