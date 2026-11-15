@@ -98,10 +98,11 @@ impl State {
             .unwrap_or(UNKNOWN_SHAPE)
     }
 
-    /// The thumbnail edge masonry decodes to: half again a square cell's, so
-    /// a picture filling a column a little wider than a cell, portrait ones
-    /// especially, is not blown up from a thumbnail made for a square.
-    pub(super) fn masonry_edge(&self) -> i32 {
+    /// The edge the grid's thumbnails are made to: half again the smallest
+    /// cell's side. A cell, or a masonry column, is widened to fill its row,
+    /// up to half again its side at two columns, so its picture is shrunk to
+    /// it rather than blown up from a thumbnail made for the smallest cell.
+    pub(super) fn thumb_edge(&self) -> i32 {
         self.grid_metrics().thumb * 3 / 2
     }
 

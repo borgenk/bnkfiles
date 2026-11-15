@@ -20,13 +20,13 @@ impl State {
     /// in device pixels: whole pictures for masonry tiles, and pictures
     /// covering square cells where they may be cropped to.
     pub(super) fn thumb_spec(&self) -> ThumbSpec {
-        let (edge, fit) = if self.masonry_now() {
-            (self.masonry_edge(), ThumbFit::Contain)
+        let fit = if self.masonry_now() {
+            ThumbFit::Contain
         } else {
-            (self.grid_metrics().thumb, ThumbFit::Cover)
+            ThumbFit::Cover
         };
         ThumbSpec {
-            edge: edge.max(1) as u32,
+            edge: self.thumb_edge().max(1) as u32,
             fit,
         }
     }

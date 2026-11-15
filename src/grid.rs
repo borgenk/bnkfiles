@@ -18,7 +18,9 @@ use std::rc::Rc;
 use crate::masonry::{self, Masonry, Tile};
 use crate::platform::geom::{Rect, Scale};
 
-/// Thumbnail cell size, gap between cells, and outer padding, in logical pixels.
+/// The smallest a cell is, gap between cells, and outer padding, in logical
+/// pixels. As many cells as fit at `THUMB` make a row, widened together to fill
+/// it, until the width holds another.
 pub const THUMB: i32 = 160;
 pub const SPACING: i32 = 8;
 pub const PAD: i32 = 16;
@@ -26,9 +28,10 @@ pub const PAD: i32 = 16;
 /// The grid's box model at one display scale. A cell is its thumbnail square.
 #[derive(Clone, Copy)]
 pub struct Metrics {
-    /// The side of a thumbnail square, which is the whole cell.
+    /// The side of the smallest thumbnail square, which is the whole cell.
     pub thumb: i32,
-    /// Distance between cell origins, across and down (cell side + spacing).
+    /// `thumb` plus the spacing: the distance between cell origins at that
+    /// side.
     pub pitch: i32,
     /// Padding between the grid and the edge of its viewport.
     pub pad: i32,
@@ -78,8 +81,51 @@ pub fn cover_crop(cell: Rect, width: u32, height: u32) -> Rect {
 /// How the cells are placed: in square cells, or in masonry columns laid out
 /// beforehand (see [`crate::masonry`]).
 enum Tiling {
-    Square { columns: usize },
+    Square(Squares),
     Masonry(Rc<Masonry>),
+}
+
+/// Square cells laid out for one width: as many columns as fit at the
+/// metrics' side, each widened alike to fill the row. The side is whole
+/// pixels, so every cell is the same; the pixels a row leaves over are split
+/// between its two margins.
+///
+/// ```text
+///   |pad|  side  |gap|  side  |gap|  side  |pad|
+///   |   +--------+   +--------+   +--------+   |
+///   |   |   0    |   |   1    |   |   2    |   |
+///   |   +--------+   +--------+   +--------+   |
+/// ```
+#[derive(Clone, Copy, Debug)]
+struct Squares {
+    columns: usize,
+    /// A cell's side, in device pixels.
+    side: i32,
+    /// Where the first column starts.
+    left: i32,
+    /// Between cells, across and down.
+    gap: i32,
+}
+
+impl Squares {
+    fn new(metrics: Metrics, w: i32) -> Squares {
+        let gap = metrics.pitch - metrics.thumb;
+        let avail = (w - 2 * metrics.pad).max(1);
+        let columns = ((avail + gap) / metrics.pitch.max(1)).max(1);
+        let side = ((avail - gap * (columns - 1)) / columns).max(1);
+        let spare = (avail - side * columns - gap * (columns - 1)).max(0);
+        Squares {
+            columns: columns as usize,
+            side,
+            left: metrics.pad + spare / 2,
+            gap,
+        }
+    }
+
+    /// The distance between cell origins, across and down.
+    fn pitch(&self) -> i32 {
+        self.side + self.gap
+    }
 }
 
 pub struct Layout {
@@ -94,19 +140,15 @@ impl Layout {
     /// Lay out `count` thumbnails in square cells in a `w` x `h` viewport at the
     /// desired `scroll` (which is clamped to the content's range).
     pub fn new(metrics: Metrics, w: i32, h: i32, count: usize, scroll: f32) -> Layout {
-        let pad = metrics.pad as f32;
-        let pitch = metrics.pitch as f32;
-        let gap = (metrics.pitch - metrics.thumb) as f32;
-        let avail = (w as f32 - 2.0 * pad + gap).max(pitch);
-        let columns = ((avail / pitch).floor() as usize).max(1);
-        let rows = count.div_ceil(columns);
-        let content = 2.0 * pad + rows as f32 * pitch - gap;
-        let max_scroll = (content - h as f32).max(0.0);
+        let squares = Squares::new(metrics, w);
+        let rows = count.div_ceil(squares.columns);
+        let content = 2 * metrics.pad + rows as i32 * squares.pitch() - squares.gap;
+        let max_scroll = (content - h).max(0) as f32;
         Layout {
             scroll: scroll.clamp(0.0, max_scroll),
             max_scroll,
             metrics,
-            tiling: Tiling::Square { columns },
+            tiling: Tiling::Square(squares),
         }
     }
 
@@ -148,17 +190,15 @@ impl Layout {
     /// Cell `i`'s picture box in viewport coordinates (scroll applied).
     pub fn tile(&self, i: usize) -> Option<Tile> {
         match &self.tiling {
-            Tiling::Square { columns } => {
-                let col = (i % columns) as f32;
-                let row = (i / columns) as f32;
-                let pad = self.metrics.pad as f32;
-                let pitch = self.metrics.pitch as f32;
-                let side = self.metrics.thumb as f32;
+            Tiling::Square(sq) => {
+                let col = (i % sq.columns) as f32;
+                let row = (i / sq.columns) as f32;
+                let pitch = sq.pitch() as f32;
                 Some(Tile {
-                    x: pad + col * pitch,
-                    y: pad + row * pitch - self.scroll,
-                    w: side,
-                    h: side,
+                    x: sq.left as f32 + col * pitch,
+                    y: self.metrics.pad as f32 + row * pitch - self.scroll,
+                    w: sq.side as f32,
+                    h: sq.side as f32,
                 })
             }
             Tiling::Masonry(columns) => columns.tile(i).map(|t| Tile {
@@ -172,14 +212,14 @@ impl Layout {
     /// `bottom` in viewport coordinates. Whole rows of the grid, so the answer
     /// is a range and costs the same in a folder of ten files or a million.
     pub fn cells_between(&self, count: usize, top: f32, bottom: f32) -> Range<usize> {
-        let columns = match &self.tiling {
-            Tiling::Square { columns } => *columns,
+        let sq = match &self.tiling {
+            Tiling::Square(sq) => *sq,
             Tiling::Masonry(columns) => {
                 let r = columns.between(top + self.scroll, bottom + self.scroll);
                 return r.start.min(count)..r.end.min(count);
             }
         };
-        let pitch = self.metrics.pitch as f32;
+        let (columns, pitch) = (sq.columns, sq.pitch() as f32);
         let offset = self.scroll - self.metrics.pad as f32;
         // Row `r` starts at `r * pitch - offset`. The casts saturate, so a bound
         // above the content gives row 0 and one far below it gives a row past
@@ -196,9 +236,7 @@ impl Layout {
     /// what is worth decoding, however tall a masonry tile runs.
     pub fn cells_overlapping(&self, count: usize, top: f32, bottom: f32) -> Range<usize> {
         match &self.tiling {
-            Tiling::Square { .. } => {
-                self.cells_between(count, top - self.metrics.thumb as f32, bottom)
-            }
+            Tiling::Square(sq) => self.cells_between(count, top - sq.side as f32, bottom),
             Tiling::Masonry(columns) => {
                 let r = columns.overlapping(top + self.scroll, bottom + self.scroll);
                 r.start.min(count)..r.end.min(count)
@@ -209,32 +247,32 @@ impl Layout {
     /// The cell at viewport point `(px, py)`, if the point lands on a cell rather
     /// than in the padding, in a gap, or past the last item.
     pub fn hit(&self, count: usize, px: f32, py: f32) -> Option<usize> {
-        let columns = match &self.tiling {
-            Tiling::Square { columns } => *columns,
+        let sq = match &self.tiling {
+            Tiling::Square(sq) => *sq,
             Tiling::Masonry(columns) => {
                 return columns.hit(px, py + self.scroll).filter(|&i| i < count);
             }
         };
-        let pad = self.metrics.pad as f32;
-        let pitch = self.metrics.pitch as f32;
-        if px < pad || py < pad - self.scroll {
+        let (left, top) = (sq.left as f32, self.metrics.pad as f32);
+        let pitch = sq.pitch() as f32;
+        if px < left || py < top - self.scroll {
             return None;
         }
-        let col_f = (px - pad) / pitch;
-        let row_f = (py + self.scroll - pad) / pitch;
+        let col_f = (px - left) / pitch;
+        let row_f = (py + self.scroll - top) / pitch;
         let col = col_f.floor() as usize;
         let row = row_f.floor() as usize;
-        if col >= columns {
+        if col >= sq.columns {
             return None;
         }
-        // Reject the gap to the right of / below a cell. The cell spans [0, thumb)
+        // Reject the gap to the right of / below a cell. The cell spans [0, side)
         // each way, so a point exactly at its edge is the gap's first pixel and
         // belongs to no cell.
-        let side = self.metrics.thumb as f32;
+        let side = sq.side as f32;
         if col_f.fract() * pitch >= side || row_f.fract() * pitch >= side {
             return None;
         }
-        let i = row * columns + col;
+        let i = row * sq.columns + col;
         (i < count).then_some(i)
     }
 
@@ -244,8 +282,8 @@ impl Layout {
     pub fn vertical(&self, count: usize, from: usize, rows: i32) -> usize {
         let last = count.saturating_sub(1);
         match &self.tiling {
-            Tiling::Square { columns } => {
-                let to = from as i64 + rows as i64 * *columns as i64;
+            Tiling::Square(sq) => {
+                let to = from as i64 + rows as i64 * sq.columns as i64;
                 to.clamp(0, last as i64) as usize
             }
             Tiling::Masonry(columns) => columns.vertical(from, rows).min(last),
@@ -258,7 +296,7 @@ impl Layout {
     pub fn horizontal(&self, count: usize, from: usize, dir: i32) -> usize {
         let last = count.saturating_sub(1);
         match &self.tiling {
-            Tiling::Square { .. } => (from as i64 + dir as i64).clamp(0, last as i64) as usize,
+            Tiling::Square(_) => (from as i64 + dir as i64).clamp(0, last as i64) as usize,
             Tiling::Masonry(columns) => columns.horizontal(from, dir).min(last),
         }
     }
@@ -266,7 +304,7 @@ impl Layout {
     /// How many rows a viewport `h` tall shows: what a page moves by.
     pub fn rows_per_page(&self, h: i32) -> i32 {
         let pitch = match &self.tiling {
-            Tiling::Square { .. } => self.metrics.pitch,
+            Tiling::Square(sq) => sq.pitch(),
             Tiling::Masonry(columns) => columns.pitch() as i32,
         };
         (h / pitch.max(1)).max(1)
@@ -294,10 +332,10 @@ impl Layout {
         let last = count.saturating_sub(1);
         let middle = self.scroll + h as f32 / 2.0;
         match &self.tiling {
-            Tiling::Square { columns } => {
-                let m = self.metrics;
-                let row = ((middle - m.pad as f32) / m.pitch as f32).max(0.0) as usize;
-                (row * columns + columns / 2).min(last)
+            Tiling::Square(sq) => {
+                let pitch = sq.pitch() as f32;
+                let row = ((middle - self.metrics.pad as f32) / pitch).max(0.0) as usize;
+                (row * sq.columns + sq.columns / 2).min(last)
             }
             Tiling::Masonry(columns) => columns.at_height(middle).min(last),
         }
@@ -316,7 +354,7 @@ mod tests {
 
     fn columns(l: &Layout) -> usize {
         match l.tiling {
-            Tiling::Square { columns } => columns,
+            Tiling::Square(sq) => sq.columns,
             Tiling::Masonry(_) => 0,
         }
     }
@@ -326,6 +364,56 @@ mod tests {
         // 16 pad + 160 + 8 + 160 + 8 + 160 + 16 = 528 fits exactly 3 columns.
         let l = Layout::new(metrics(), 528, 600, 10, 0.0);
         assert_eq!(columns(&l), 3);
+    }
+
+    #[test]
+    fn cells_widen_to_fill_the_row_until_another_column_fits() {
+        // The bug this pins: cells at a fixed side, leaving up to a column's
+        // width empty at the end of every row.
+        let m = metrics();
+        // (window, columns, side): 528 holds three cells exactly; wider, the
+        // three widen alike, up to a pixel short of room for a fourth; at 696
+        // the fourth fits and all are THUMB again. Narrower than a cell, the
+        // one cell fits the window.
+        for (w, columns, side) in [
+            (528, 3, 160),
+            (600, 3, 184),
+            (695, 3, 215),
+            (696, 4, 160),
+            (200, 1, 168),
+            (100, 1, 68),
+        ] {
+            let l = Layout::new(m, w, 600, 12, 0.0);
+            let tiles: Vec<_> = (0..columns).map(|i| l.tile(i).unwrap()).collect();
+            assert!(
+                tiles
+                    .iter()
+                    .all(|t| t.w == side as f32 && t.h == side as f32),
+                "{w}: every cell {side} square: {tiles:?}"
+            );
+            for pair in tiles.windows(2) {
+                assert_eq!(pair[1].x - pair[0].x, (side + SPACING) as f32, "{w}");
+            }
+            let next_row = l.tile(columns).unwrap();
+            assert_eq!(
+                next_row.x, tiles[0].x,
+                "{w}: a new row starts under the first"
+            );
+            assert_eq!(next_row.y - tiles[0].y, (side + SPACING) as f32, "{w}");
+            let left = tiles[0].x as i32;
+            let right = w - (tiles[columns - 1].x as i32 + side);
+            assert!(
+                left >= PAD.min(w) && right >= PAD.min(w) && left.abs_diff(right) <= 1,
+                "{w}: margins {left} and {right}"
+            );
+        }
+
+        // A widened cell is hit across all of it, and the gap after it is not.
+        let l = Layout::new(m, 600, 600, 12, 0.0);
+        assert_eq!(l.hit(12, (PAD + 184 - 1) as f32, 20.0), Some(0));
+        assert_eq!(l.hit(12, (PAD + 184) as f32, 20.0), None);
+        assert_eq!(l.hit(12, (PAD + 184 + SPACING) as f32, 20.0), Some(1));
+        assert_eq!(l.hit(12, 20.0, (PAD + 184 + SPACING) as f32), Some(3));
     }
 
     #[test]
@@ -397,9 +485,13 @@ mod tests {
         // the content, below it, and on an exact row boundary.
         let m = metrics();
         let pitch = m.pitch as f32;
-        for count in [0usize, 1, 7, 9, 40] {
+        for (w, count) in [528, 600].into_iter().flat_map(|w| {
+            [0usize, 1, 7, 9, 40]
+                .into_iter()
+                .map(move |count| (w, count))
+        }) {
             for scroll in [0.0, 37.0, pitch, 3.0 * pitch + 0.5, 1e6] {
-                let l = Layout::new(m, 528, 300, count, scroll);
+                let l = Layout::new(m, w, 300, count, scroll);
                 for (top, bottom) in [
                     (-600.0, 600.0),
                     (0.0, 300.0),
@@ -418,7 +510,7 @@ mod tests {
                     let range: Vec<usize> = l.cells_between(count, top, bottom).collect();
                     assert_eq!(
                         range, asked,
-                        "count {count} scroll {scroll} {top}..{bottom}"
+                        "width {w} count {count} scroll {scroll} {top}..{bottom}"
                     );
                 }
             }

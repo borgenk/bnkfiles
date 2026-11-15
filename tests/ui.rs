@@ -34,6 +34,11 @@ use rig::Rig;
 
 const GRID: &str = "width=900\nheight=600\ngrid_view=true\n";
 
+/// A square cell's side in a `GRID` window: its content column, 900 less the
+/// 190 of the sidebar, holds four cells of 160 with 16 of padding either side
+/// and 8 between, widened alike to fill it: (710 - 32 - 24) / 4.
+const GRID_CELL: usize = 163;
+
 /// Write a 24-bit BMP of `w` x `h` whose pixels come from `colour(x, y)`.
 /// The app decodes BMP itself, so a fixture needs no encoder.
 fn write_bmp(path: &Path, w: u32, h: u32, colour: impl Fn(u32, u32) -> [u8; 3]) {
@@ -1336,7 +1341,7 @@ fn pictures_of_mixed_shapes_lay_out_in_masonry_and_g_changes_it() {
     let (_, _, w1, h1) = drawn_box(&shot, 1);
     assert_eq!(
         (w0, h0, w1, h1),
-        (160, 160, 160, 160),
+        (GRID_CELL, GRID_CELL, GRID_CELL, GRID_CELL),
         "{}",
         shot.path.display()
     );
@@ -1421,7 +1426,11 @@ fn every_square_cell_is_filled_with_the_middle_of_its_picture() {
     let path = shot.path.display();
     for i in 0..4 {
         let (_, _, w, h) = drawn_box(&shot, i);
-        assert_eq!((w, h), (160, 160), "picture {i} fills its cell: {path}");
+        assert_eq!(
+            (w, h),
+            (GRID_CELL, GRID_CELL),
+            "picture {i} fills its cell: {path}"
+        );
     }
     assert_eq!(
         shot.count_near(left, 2),
@@ -1473,20 +1482,25 @@ fn a_transparent_picture_shows_a_checkerboard_through_its_clear_half() {
     rig.drain(Duration::from_millis(300));
 
     // In its cell: filled like any other picture, its middle 48 x 48 enlarged
-    // to 160 x 160, so its clear part is the left 80 x 160 of the cell, ten
-    // squares by twenty, half of them each grey. The colour runs to the cell's
-    // right edge; the few columns where the halves meet are a blend of both.
+    // to the cell, so its clear part is the left half of the cell, about half
+    // of it each grey. The colour runs to the cell's right edge; the few
+    // columns where the halves meet are a blend of both.
     let shot = rig.screenshot("grid");
     let path = shot.path.display();
     let (x, y, w, h) = drawn_box(&shot, 0);
+    let half = GRID_CELL / 2;
     assert!(
-        (76..=80).contains(&w) && h == 160,
+        (half - 4..=half + 1).contains(&w) && h == GRID_CELL,
         "the opaque part {w}x{h}: {path}"
     );
-    let cell_x = x + w - 160;
+    let cell_x = x + w - GRID_CELL;
+    let clear = half * h;
     for grey in CHECKER {
-        let n = shot.count_near_in((cell_x, y, 80, h), grey, 2);
-        assert!((6000..=6400).contains(&n), "{n} pixels of {grey:?}: {path}");
+        let n = shot.count_near_in((cell_x, y, half, h), grey, 2);
+        assert!(
+            (clear * 15 / 32..=clear / 2).contains(&n),
+            "{n} pixels of {grey:?}: {path}"
+        );
     }
 
     // In the viewer: at its own size, 32 x 48 clear, four squares by six.
@@ -1995,7 +2009,7 @@ fn the_explorer_has_a_status_bar_only_while_it_has_news() {
     let (_, _, w, h) = drawn_box(&end, 59);
     assert_eq!(
         (w, h),
-        (160, 160),
+        (GRID_CELL, GRID_CELL),
         "the last cell should show whole: {}",
         end.path.display()
     );
