@@ -21,6 +21,10 @@ pub const INSPECTOR_TOP_BG: u32 = 0x0018_181B;
 pub const INSPECTOR_BG: u32 = 0x0018_181B;
 pub const STATUS_BG: u32 = 0x0018_181B;
 
+/// The line between two panels, a logical pixel wide: a step above them, so
+/// the columns read apart without a border drawing the eye.
+pub const DIVIDER: u32 = 0x001F_1F23;
+
 /// What is drawn over the content rather than beside it: the help, prompt,
 /// menu and debug overlays, and the kind badge on the inspector's preview.
 pub const OVERLAY_BG: u32 = 0x0014_1417;

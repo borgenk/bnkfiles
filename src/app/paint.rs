@@ -29,9 +29,9 @@ use crate::render::display::{DisplayList, DrawCmd, RoundedCorners};
 use crate::render::image::ImageKey;
 use crate::sidebar::{Row, Section};
 use crate::theme::{
-    BUTTON_HOVER, CHECKER_DARK, CHECKER_LIGHT, CONTENT_BG, FOCUS_RING, GRID_CURSOR, GRID_RING,
-    GRID_SELECT, GRID_SELECT_IDLE, HEADER_BG, ICON_DIR, ICON_FILE, ICON_IMAGE, INSPECTOR_BG,
-    INSPECTOR_TOP_BG, NOTICE_ERROR, NOTICE_ERROR_BG, NOTICE_INFO, NOTICE_WARNING,
+    BUTTON_HOVER, CHECKER_DARK, CHECKER_LIGHT, CONTENT_BG, DIVIDER, FOCUS_RING, GRID_CURSOR,
+    GRID_RING, GRID_SELECT, GRID_SELECT_IDLE, HEADER_BG, ICON_DIR, ICON_FILE, ICON_IMAGE,
+    INSPECTOR_BG, INSPECTOR_TOP_BG, NOTICE_ERROR, NOTICE_ERROR_BG, NOTICE_INFO, NOTICE_WARNING,
     NOTICE_WARNING_BG, OVERLAY_BG, PICTURE_EDGE, PICTURE_EDGE_ALPHA, PICTURE_EDGE_WIDTH,
     PICTURE_RADIUS, ROW_CURSOR, ROW_SELECT, ROW_SELECT_IDLE, SCROLLBAR, SCROLLBAR_COVER,
     SCROLLBAR_HOVER_COVER, SCROLLBAR_TROUGH_COVER, SIDEBAR_BG, SIDEBAR_TOP_BG, STATUS_BG, SURFACE,
@@ -175,6 +175,7 @@ impl State {
             ViewMode::List | ViewMode::Grid => self.paint_explorer(&mut list),
         }
         self.paint_status(&mut list);
+        self.paint_dividers(&mut list);
         // A prompt is modal, so it goes over everything: it is the only thing the
         // keyboard is talking to while it is up.
         self.paint_prompt(&mut list);
@@ -1527,6 +1528,32 @@ impl State {
                 self.rows_total
             ))
         })
+    }
+
+    /// The lines parting the side panels from the column between them: down
+    /// the sidebar's right edge and the inspector's left, the window's full
+    /// height, each on the edge pixels of its panel, so no region moves. Drawn
+    /// after the panels, so nothing in one breaks a line. A panel not shown has
+    /// none, so the bare viewer has neither.
+    fn paint_dividers(&self, list: &mut DisplayList) {
+        let Regions {
+            sidebar, inspector, ..
+        } = self.regions();
+        let t = self.scale().px(1).max(1);
+        let lines = [
+            (sidebar.w > 0).then_some(Rect {
+                x: sidebar.x + sidebar.w - t,
+                w: t,
+                ..sidebar
+            }),
+            (inspector.w > 0).then_some(Rect { w: t, ..inspector }),
+        ];
+        for rect in lines.into_iter().flatten() {
+            list.push(DrawCmd::Fill {
+                rect,
+                color: DIVIDER,
+            });
+        }
     }
 
     /// The status bar under the content: the news while there is some, and

@@ -659,6 +659,20 @@ fn panorama_bounds(shot: &rig::Shot) -> (usize, usize, usize, usize) {
 /// inspector and the status bar are all drawn in it.
 const PANEL_BG: [u8; 3] = [0x18, 0x18, 0x1b];
 
+/// The line between two panels, as drawn: `DIVIDER`.
+const DIVIDER: [u8; 3] = [0x1F, 0x1F, 0x23];
+
+/// Whether every pixel of the rectangle is the divider's colour.
+fn is_divider(shot: &rig::Shot, rect: (usize, usize, usize, usize)) -> bool {
+    shot.count_near_in(rect, DIVIDER, 0) == rect.2 * rect.3
+}
+
+/// Whether one of the window's bottom 60 rows is the divider all across the
+/// content column `x`, `w` wide: a line over the status bar.
+fn has_status_divider(shot: &rig::Shot, x: usize, w: usize) -> bool {
+    (73 + 600 - 60..73 + 600).any(|y| is_divider(shot, (x, y, w, 1)))
+}
+
 /// The icon of a place the machine has, Home or Filesystem: `ICON_DIR`.
 const PLACE_ICON: [u8; 3] = [0x6E, 0x9B, 0xD8];
 
@@ -732,14 +746,22 @@ fn a_picture_named_on_the_command_line_opens_bare() {
     let framed = rig.screenshot("framed");
     assert_framed(&framed, Some(bare_y));
     // Its status bar is the content column's: the sidebar runs to the foot
-    // beside it, and the picture's name is under the canvas.
-    let sidebar_foot = foot((1280 - 900) / 2, 190);
+    // beside it, and the picture's name is under the canvas. A line parts the
+    // sidebar from the column all the way down; none runs across the column,
+    // under the header or over the status bar.
+    let left = (1280 - 900) / 2;
+    let sidebar_foot = foot(left, 190 - 1);
     assert_eq!(
         framed.count_near_in(sidebar_foot, PANEL_BG, 0),
         sidebar_foot.2 * sidebar_foot.3,
         "nothing runs across the sidebar's foot: {}",
         framed.path.display()
     );
+    let at = framed.path.display();
+    assert!(is_divider(&framed, (left + 189, 73, 1, 600)), "{at}");
+    let header_foot = (left + 190, 73 + 43, 710, 1);
+    assert_eq!(framed.count_near_in(header_foot, PANEL_BG, 0), 710, "{at}");
+    assert!(!has_status_divider(&framed, left + 190, 710), "{at}");
     let column_foot = foot((1280 - 900) / 2 + 190, 900 - 190);
     assert!(
         column_foot.2 * column_foot.3 - framed.count_near_in(column_foot, PANEL_BG, 0) > 100,
@@ -1034,11 +1056,11 @@ fn the_inspector_shows_the_picture_under_the_cursor_and_the_folder_without_one()
         on.path.display()
     );
     // The sidebar and the inspector leave a band as tall as the header clear
-    // across their tops, so their contents start level with the list's.
-    for band in [
-        ((1280 - 900) / 2, 73, 190, 44),
-        ((1280 - 900) / 2 + 900 - 280, 73, 280, 44),
-    ] {
+    // across their tops, but for the lines parting them from the content
+    // column, so their contents start level with the list's.
+    let left = (1280 - 900) / 2;
+    let (sidebar_edge, inspector_edge) = (left + 189, left + 900 - 280);
+    for band in [(left, 73, 189, 44), (inspector_edge + 1, 73, 279, 44)] {
         assert_eq!(
             on.count_near_in(band, PANEL_BG, 0),
             band.2 * band.3,
@@ -1046,12 +1068,25 @@ fn the_inspector_shows_the_picture_under_the_cursor_and_the_folder_without_one()
             on.path.display()
         );
     }
-    // Every panel runs to the foot of the window, and the explorer has no
-    // status bar across it.
-    let bottom = foot((1280 - 900) / 2, 900);
+    // The lines run the window's height, and none runs under the header.
+    let at = on.path.display();
+    assert!(is_divider(&on, (sidebar_edge, 73, 1, 600)), "{at}");
+    assert!(is_divider(&on, (inspector_edge, 73, 1, 600)), "{at}");
+    let header_foot = (left + 190, 73 + 43, 900 - 190 - 280, 1);
     assert_eq!(
-        on.count_near_in(bottom, PANEL_BG, 0),
-        bottom.2 * bottom.3,
+        on.count_near_in(header_foot, PANEL_BG, 0),
+        header_foot.2,
+        "{at}"
+    );
+    // Every panel runs to the foot of the window, and the explorer has no
+    // status bar across it: nothing there but the two lines.
+    let bottom = foot(left, 900);
+    assert_eq!(
+        (
+            on.count_near_in(bottom, PANEL_BG, 0),
+            on.count_near_in(bottom, DIVIDER, 0)
+        ),
+        (bottom.2 * bottom.3 - 2 * bottom.3, 2 * bottom.3),
         "the explorer's foot should be bare: {}",
         on.path.display()
     );
