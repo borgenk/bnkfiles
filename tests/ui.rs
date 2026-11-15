@@ -1119,9 +1119,7 @@ fn corners_are_round(shot: &rig::Shot, i: usize) -> bool {
 }
 
 /// Whether picture `i` has the hairline just inside its edge: midway along
-/// each side, its outermost pixel is its middle's colour lifted toward white,
-/// and the line curves with the picture's corners, leaving each corner pixel
-/// as the one beyond it (a square line would lift it).
+/// each side, its outermost pixel is its middle's colour lifted toward white.
 fn has_edge(shot: &rig::Shot, i: usize) -> bool {
     let (x, y, w, h) = drawn_box(shot, i);
     let middle = shot.pixel(x + w / 2, y + h / 2);
@@ -1133,12 +1131,21 @@ fn has_edge(shot: &rig::Shot, i: usize) -> bool {
             .sum();
         p.iter().zip(middle).all(|(&a, b)| a >= b) && gain >= 2
     };
-    let sides = [
+    [
         (x + w / 2, y),
         (x + w / 2, y + h - 1),
         (x, y + h / 2),
         (x + w - 1, y + h / 2),
-    ];
+    ]
+    .iter()
+    .all(|&(sx, sy)| lifted(shot.pixel(sx, sy)))
+}
+
+/// Whether the hairline curves with picture `i`'s corners: each corner pixel
+/// is the one beyond it, which a square line would lift. Only for a picture
+/// on a flat panel: a selection ring's own curve runs through the corner.
+fn edge_is_round(shot: &rig::Shot, i: usize) -> bool {
+    let (x, y, w, h) = drawn_box(shot, i);
     let (right, bottom) = (x + w - 1, y + h - 1);
     let corners = [
         ((x, y), (x, y - 1)),
@@ -1147,10 +1154,9 @@ fn has_edge(shot: &rig::Shot, i: usize) -> bool {
         ((right, bottom), (right, bottom + 1)),
     ];
     let alike = |a: [u8; 3], b: [u8; 3]| a.iter().zip(b).all(|(&p, q)| p.abs_diff(q) <= 2);
-    sides.iter().all(|&(sx, sy)| lifted(shot.pixel(sx, sy)))
-        && corners
-            .iter()
-            .all(|&(corner, (bx, by))| alike(shot.pixel(corner.0, corner.1), shot.pixel(bx, by)))
+    corners
+        .iter()
+        .all(|&(corner, (bx, by))| alike(shot.pixel(corner.0, corner.1), shot.pixel(bx, by)))
 }
 
 #[test]
@@ -1166,6 +1172,7 @@ fn pictures_are_rounded_and_edged_in_the_inspector_and_the_grid_and_as_they_are_
     let shot = rig.screenshot("inspector");
     assert!(corners_are_round(&shot, 0), "{}", shot.path.display());
     assert!(has_edge(&shot, 0), "{}", shot.path.display());
+    assert!(edge_is_round(&shot, 0), "{}", shot.path.display());
 
     rig.input.tap(key::I);
     rig.wait("the inspector hidden", |p| !p.inspector);
@@ -1178,6 +1185,7 @@ fn pictures_are_rounded_and_edged_in_the_inspector_and_the_grid_and_as_they_are_
         assert!(corners_are_round(&shot, i), "{}", shot.path.display());
         assert!(has_edge(&shot, i), "{}", shot.path.display());
     }
+    assert!(edge_is_round(&shot, 1), "{}", shot.path.display());
 
     rig.input.tap(key::ENTER);
     rig.wait("the picture", |p| p.mode == "viewer" && p.shown == Some(0));

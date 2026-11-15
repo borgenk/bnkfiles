@@ -29,12 +29,13 @@ use crate::render::display::{DisplayList, DrawCmd, RoundedCorners};
 use crate::render::image::ImageKey;
 use crate::sidebar::{Row, Section};
 use crate::theme::{
-    BUTTON_HOVER, CHECKER_DARK, CHECKER_LIGHT, CONTENT_BG, FOCUS_RING, GRID_CURSOR, GRID_SELECT,
-    GRID_SELECT_IDLE, HEADER_BG, ICON_DIR, ICON_FILE, ICON_IMAGE, INSPECTOR_BG, INSPECTOR_TOP_BG,
-    NOTICE_ERROR, NOTICE_ERROR_BG, NOTICE_INFO, NOTICE_WARNING, NOTICE_WARNING_BG, OVERLAY_BG,
-    PICTURE_EDGE, PICTURE_EDGE_ALPHA, PICTURE_EDGE_WIDTH, PICTURE_RADIUS, ROW_CURSOR, ROW_SELECT,
-    ROW_SELECT_IDLE, SCROLLBAR, SCROLLBAR_COVER, SCROLLBAR_HOVER_COVER, SCROLLBAR_TROUGH_COVER,
-    SIDEBAR_BG, SIDEBAR_TOP_BG, STATUS_BG, SURFACE, TEXT_DIM, TEXT_DISABLED, TEXT_FG,
+    BUTTON_HOVER, CHECKER_DARK, CHECKER_LIGHT, CONTENT_BG, FOCUS_RING, GRID_CURSOR, GRID_RING,
+    GRID_SELECT, GRID_SELECT_IDLE, HEADER_BG, ICON_DIR, ICON_FILE, ICON_IMAGE, INSPECTOR_BG,
+    INSPECTOR_TOP_BG, NOTICE_ERROR, NOTICE_ERROR_BG, NOTICE_INFO, NOTICE_WARNING,
+    NOTICE_WARNING_BG, OVERLAY_BG, PICTURE_EDGE, PICTURE_EDGE_ALPHA, PICTURE_EDGE_WIDTH,
+    PICTURE_RADIUS, ROW_CURSOR, ROW_SELECT, ROW_SELECT_IDLE, SCROLLBAR, SCROLLBAR_COVER,
+    SCROLLBAR_HOVER_COVER, SCROLLBAR_TROUGH_COVER, SIDEBAR_BG, SIDEBAR_TOP_BG, STATUS_BG, SURFACE,
+    TEXT_DIM, TEXT_DISABLED, TEXT_FG,
 };
 use crate::unreadable::{Panel, Style};
 
@@ -590,7 +591,7 @@ impl State {
         let m = self.grid_metrics();
         let grid = self.grid_layout();
         let masonry = self.masonry_now();
-        let ring = self.scale().px(3);
+        let ring = self.scale().px(GRID_RING);
         let radius = self.scale().px(PICTURE_RADIUS);
         let (ox, oy) = (layout.content.x, layout.content.y);
         let shown = grid.cells_overlapping(self.rows.len(), 0.0, layout.content.h as f32);

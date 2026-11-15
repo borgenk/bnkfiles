@@ -34,6 +34,9 @@ pub const SURFACE: u32 = 0x0026_262A;
 pub const CHECKER_LIGHT: u32 = 0x002C_2C30;
 pub const CHECKER_DARK: u32 = 0x0022_2226;
 pub const GRID_SELECT: u32 = 0x004D_80E6;
+/// How wide the ring around a selected or cursor cell is, in logical pixels.
+/// It lies outside the cell, in the gap between cells.
+pub const GRID_RING: i32 = 2;
 /// The ring around a selected cell while the keyboard is in another pane.
 pub const GRID_SELECT_IDLE: u32 = 0x004A_5266;
 /// The ring around the cell the keyboard is on, when that cell is not selected.
