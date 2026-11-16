@@ -477,7 +477,9 @@ impl Input {
                     let object = r.u32().unwrap_or(0);
                     let code = r.u32().unwrap_or(0);
                     let text = r.string().unwrap_or("?").to_string();
-                    panic!("the compositor refused the input driver: object {object} code {code}: {text}");
+                    panic!(
+                        "the compositor refused the input driver: object {object} code {code}: {text}"
+                    );
                 }
                 if msg.object == self.output_manager && self.output_manager != 0 {
                     let mut r = Reader::new(&msg.body);

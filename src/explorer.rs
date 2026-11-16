@@ -428,7 +428,7 @@ fn elide(clusters: &[&str], keep: usize) -> String {
 #[cfg(test)]
 mod tests {
     use crate::explorer::*;
-    use crate::regions::{Panels, HEADER_H, SIDEBAR_W};
+    use crate::regions::{HEADER_H, Panels, SIDEBAR_W};
 
     /// A fake text measurer: every character is 10 wide. Lets the layout tests pin
     /// exact numbers without opening a font.

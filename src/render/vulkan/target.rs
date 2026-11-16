@@ -7,9 +7,9 @@ use crate::render::gpu::{AtlasInfo, AtlasUpload, FrameData, TextureKey};
 use crate::render::image::ImageStore;
 use crate::render::vulkan::abi::*;
 use crate::render::vulkan::renderer::{
-    allocate_set, color_range, destroy_texture, write_image_set, HostBuffer, ImageTexture, Texture,
+    HostBuffer, ImageTexture, Texture, allocate_set, color_range, destroy_texture, write_image_set,
 };
-use crate::render::vulkan::{pick_memory_type, Gpu};
+use crate::render::vulkan::{Gpu, pick_memory_type};
 
 /// How long a frame waits on the CPU for the compositor to finish reading its
 /// buffer, when that wait cannot ride the GPU. Past it the frame renders anyway:
@@ -2070,8 +2070,8 @@ fn argb_as_bytes(words: &[u32]) -> &[u8] {
 #[cfg(test)]
 mod tests {
     use crate::render::vulkan::target::{
-        eviction_plan, staging_end, staging_plan, ImageLimits, Resident, Staging, StagingSrc,
-        STAGING_KEEP, STAGING_QUIET_FRAMES, STAGING_START,
+        ImageLimits, Resident, STAGING_KEEP, STAGING_QUIET_FRAMES, STAGING_START, Staging,
+        StagingSrc, eviction_plan, staging_end, staging_plan,
     };
 
     const MIB: usize = 1024 * 1024;

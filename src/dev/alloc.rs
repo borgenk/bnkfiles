@@ -41,13 +41,18 @@ pub fn snapshot() -> u64 {
 
 /// The allocator: delegate every call to the system allocator, counting on the way
 /// through. Installed as the global allocator only under `perf-alloc`.
+///
+/// Each method's caller holds the `GlobalAlloc` contract for that call, and the
+/// system allocator's method of the same name takes the same contract, so every
+/// forwarded call is sound as the caller made it.
 #[cfg(feature = "perf-alloc")]
 pub struct Counting;
 
 #[cfg(feature = "perf-alloc")]
 unsafe impl std::alloc::GlobalAlloc for Counting {
     unsafe fn alloc(&self, layout: std::alloc::Layout) -> *mut u8 {
-        let ptr = std::alloc::System.alloc(layout);
+        // SAFETY: forwarded unchanged; see `Counting`.
+        let ptr = unsafe { std::alloc::System.alloc(layout) };
         if !ptr.is_null() {
             ALLOCS.fetch_add(1, Relaxed);
         }
@@ -55,11 +60,13 @@ unsafe impl std::alloc::GlobalAlloc for Counting {
     }
 
     unsafe fn dealloc(&self, ptr: *mut u8, layout: std::alloc::Layout) {
-        std::alloc::System.dealloc(ptr, layout);
+        // SAFETY: forwarded unchanged; see `Counting`.
+        unsafe { std::alloc::System.dealloc(ptr, layout) };
     }
 
     unsafe fn alloc_zeroed(&self, layout: std::alloc::Layout) -> *mut u8 {
-        let ptr = std::alloc::System.alloc_zeroed(layout);
+        // SAFETY: forwarded unchanged; see `Counting`.
+        let ptr = unsafe { std::alloc::System.alloc_zeroed(layout) };
         if !ptr.is_null() {
             ALLOCS.fetch_add(1, Relaxed);
         }
@@ -67,7 +74,8 @@ unsafe impl std::alloc::GlobalAlloc for Counting {
     }
 
     unsafe fn realloc(&self, ptr: *mut u8, layout: std::alloc::Layout, new_size: usize) -> *mut u8 {
-        let new_ptr = std::alloc::System.realloc(ptr, layout, new_size);
+        // SAFETY: forwarded unchanged; see `Counting`.
+        let new_ptr = unsafe { std::alloc::System.realloc(ptr, layout, new_size) };
         if !new_ptr.is_null() {
             // A realloc that grows is a fresh allocation's worth of work; count it
             // so growing a Vec in a loop shows the churn it really is.

@@ -470,7 +470,7 @@ mod tests {
     use std::os::unix::ffi::OsStrExt;
     use std::time::{Duration, Instant};
 
-    extern "C" {
+    unsafe extern "C" {
         fn mkfifo(path: *const std::ffi::c_char, mode: u32) -> std::ffi::c_int;
     }
 

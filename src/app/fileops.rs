@@ -72,10 +72,10 @@ impl State {
         // Acting with nothing selected acts on what the cursor is on, which is
         // what every other file manager does and what a keyboard-driven walk
         // through a directory expects.
-        if paths.is_empty() {
-            if let Some(entry) = self.lead_entry() {
-                paths.push(entry.path.clone());
-            }
+        if paths.is_empty()
+            && let Some(entry) = self.lead_entry()
+        {
+            paths.push(entry.path.clone());
         }
         paths
     }

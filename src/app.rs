@@ -70,7 +70,7 @@ use crate::platform::conn::{Connection, Fill};
 use crate::platform::error::{Error, Result};
 use crate::platform::ffi::{self, PollSet};
 use crate::platform::freetype::{FontConfig, FontSelection, Fonts};
-use crate::platform::geom::{logical_to_device, Rect, Scale};
+use crate::platform::geom::{Rect, Scale, logical_to_device};
 use crate::platform::inotify::{Inotify, Wd};
 use crate::platform::protocol::{self, wl_display};
 use crate::platform::scroll::Scrollbar;
@@ -1417,7 +1417,7 @@ mod tests {
     /// good.
     #[test]
     fn the_head_of_a_fifo_is_empty_rather_than_waited_for() {
-        extern "C" {
+        unsafe extern "C" {
             fn mkfifo(path: *const core::ffi::c_char, mode: u32) -> core::ffi::c_int;
         }
         let dir = std::env::temp_dir().join(format!("bnkfiles-head-{}", std::process::id()));

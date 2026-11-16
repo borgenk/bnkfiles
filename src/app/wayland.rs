@@ -2,8 +2,8 @@
 //! window, and turning each incoming message into a change of state.
 
 use crate::app::{
-    State, ViewMode, APP_ID, FONT_SIZES, MAX_DIMENSION, MIN_HEIGHT, MIN_WIDTH, SCALE_120_UNITY,
-    SERVER_ID_BASE,
+    APP_ID, FONT_SIZES, MAX_DIMENSION, MIN_HEIGHT, MIN_WIDTH, SCALE_120_UNITY, SERVER_ID_BASE,
+    State, ViewMode,
 };
 use crate::files;
 use crate::platform::error::{Error, Result};

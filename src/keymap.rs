@@ -15,7 +15,7 @@
 //! on every keyboard. Everything else is the character the layout types, so `q`
 //! quits on QWERTY and on Dvorak alike.
 
-use crate::platform::xkb::{keycode, Xkb};
+use crate::platform::xkb::{Xkb, keycode};
 
 /// The menu key (evdev `KEY_COMPOSE`), which `xkb::keycode` does not name.
 pub const MENU: u32 = 127;
@@ -442,8 +442,8 @@ pub fn action(xkb: &Xkb, code: u32) -> KeyAction {
 #[cfg(test)]
 mod tests {
     use crate::keymap::*;
-    use crate::platform::xkb::keycode;
     use crate::platform::xkb::Xkb;
+    use crate::platform::xkb::keycode;
 
     /// The key that produces `what`, for the actions that are a named key rather
     /// than a typed character.

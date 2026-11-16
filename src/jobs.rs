@@ -46,9 +46,9 @@ use std::os::fd::{AsRawFd, OwnedFd, RawFd};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{FileExt, FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, SyncSender, TrySendError};
-use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -1003,7 +1003,7 @@ fn replacing<T>(dst: &Path, ctx: &mut Ctx, put: impl FnOnce(&mut Ctx) -> Step<T>
                 break Displaced {
                     aside,
                     home: dst.to_path_buf(),
-                }
+                };
             }
             Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
             Err(e) => return Err(failed(dst, &e)),
@@ -1332,7 +1332,7 @@ fn carry_xattrs(from: &File, to: &File, src: &Path, purpose: Purpose) -> Step<()
             return Err(Stop::Failed(format!(
                 "{}: its attributes could not be read, so it was not moved: {e}",
                 files::file_name(src)
-            )))
+            )));
         }
     };
     let precious = lost
@@ -1542,11 +1542,11 @@ fn copy_bytes(src: &File, dst: &File, len: u64, ctx: &mut Ctx) -> Step<()> {
     // A source truncated into what was a hole shows no short read: the walk just
     // finds no more data. Its length is asked once more, so that case ends the
     // same way as the one above rather than with a tail of zeros.
-    if let Ok(now) = src.metadata() {
-        if now.len() < len {
-            dst.set_len(now.len())
-                .map_err(|e| Stop::Failed(format!("copy failed: {e}")))?;
-        }
+    if let Ok(now) = src.metadata()
+        && now.len() < len
+    {
+        dst.set_len(now.len())
+            .map_err(|e| Stop::Failed(format!("copy failed: {e}")))?;
     }
     ctx.advance(len.saturating_sub(pos))
 }
@@ -2864,7 +2864,7 @@ mod tests {
         }
     }
 
-    extern "C" {
+    unsafe extern "C" {
         fn mkfifo(path: *const std::ffi::c_char, mode: u32) -> std::ffi::c_int;
     }
 

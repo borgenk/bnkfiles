@@ -5,7 +5,7 @@
 //! so the two cannot behave differently, and whether a command can run now is
 //! answered once, for both the list (which dims what cannot) and the key.
 
-use crate::app::{Focus, State, ViewMode, FONT_STATUS};
+use crate::app::{FONT_STATUS, Focus, State, ViewMode};
 use crate::header::Control;
 use crate::keymap::{self, Command, Context, KeyAction, Mods};
 use crate::menu::{Anchor, Menu, MenuLayout};

@@ -19,7 +19,7 @@
 //! Struct layouts (`msghdr`, `iovec`, `cmsghdr`) mirror the Linux x86_64/arm64
 //! ABI; this targets Linux/Wayland and nothing else.
 
-use core::ffi::{c_char, c_int, c_short, c_uint, c_ulong, c_void, CStr};
+use core::ffi::{CStr, c_char, c_int, c_short, c_uint, c_ulong, c_void};
 use std::mem;
 use std::os::fd::{FromRawFd, OwnedFd, RawFd};
 use std::time::{Duration, Instant};
@@ -134,7 +134,7 @@ struct CmsgHdr {
 // FFI declarations.
 // ---------------------------------------------------------------------------
 
-extern "C" {
+unsafe extern "C" {
     fn mmap(
         addr: *mut c_void,
         len: usize,
@@ -804,7 +804,7 @@ pub fn drm_syncobj_point_available(drm: RawFd, timeline: u32, point: u64) -> Res
             e => {
                 return Err(Error::msg(format!(
                     "DRM_IOCTL_SYNCOBJ_TIMELINE_WAIT failed: errno {e}"
-                )))
+                )));
             }
         }
     }
@@ -1047,10 +1047,10 @@ pub(crate) fn open_any_render_node() -> Option<OwnedFd> {
             .to_str()
             .and_then(|n| n.strip_prefix("renderD"))
             .and_then(|n| n.parse::<u32>().ok());
-        if let Some(minor) = minor {
-            if let Ok(fd) = open_drm_render_node(minor) {
-                return Some(fd);
-            }
+        if let Some(minor) = minor
+            && let Ok(fd) = open_drm_render_node(minor)
+        {
+            return Some(fd);
         }
     }
     None

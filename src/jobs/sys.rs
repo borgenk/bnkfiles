@@ -8,7 +8,7 @@
 //! attribute fails a move, whether a name being taken is a conflict or a retry)
 //! is decided by the caller, which knows what the user asked for.
 
-use std::ffi::{c_char, c_int, c_long, c_void, CStr, CString, OsString};
+use std::ffi::{CStr, CString, OsString, c_char, c_int, c_long, c_void};
 use std::fs::{File, Metadata};
 use std::io;
 use std::os::fd::AsRawFd;
@@ -77,7 +77,7 @@ struct Timespec {
     nsec: i64,
 }
 
-extern "C" {
+unsafe extern "C" {
     fn syscall(num: c_long, ...) -> c_long;
     fn copy_file_range(
         fd_in: c_int,

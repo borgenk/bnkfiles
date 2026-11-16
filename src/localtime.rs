@@ -62,7 +62,7 @@ struct Tm {
 }
 
 // Declared here, beside its one caller.
-extern "C" {
+unsafe extern "C" {
     fn localtime_r(time: *const i64, result: *mut Tm) -> *mut Tm;
 }
 
@@ -94,11 +94,7 @@ pub fn local_offset(secs: i64) -> i64 {
     // conversion failed (a timestamp outside the representable range), which UTC
     // stands in for rather than being an error worth surfacing over a file listing.
     let ok = unsafe { localtime_r(&secs as *const i64, &mut tm) };
-    if ok.is_null() {
-        0
-    } else {
-        tm.gmtoff as i64
-    }
+    if ok.is_null() { 0 } else { tm.gmtoff as i64 }
 }
 
 #[cfg(test)]

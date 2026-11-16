@@ -59,7 +59,7 @@ struct StatVfs {
     f_spare: [std::ffi::c_int; 6],
 }
 
-extern "C" {
+unsafe extern "C" {
     fn statvfs(path: *const std::ffi::c_char, buf: *mut StatVfs) -> std::ffi::c_int;
 }
 
@@ -275,12 +275,16 @@ mod tests {
             2,
             "the second request asked nothing: {answers:?}"
         );
-        assert!(answers
-            .iter()
-            .any(|a| a.path == Path::new("/") && a.there && a.fill.is_some()));
-        assert!(answers
-            .iter()
-            .any(|a| a.path == Path::new("/no/such") && !a.there && a.fill.is_none()));
+        assert!(
+            answers
+                .iter()
+                .any(|a| a.path == Path::new("/") && a.there && a.fill.is_some())
+        );
+        assert!(
+            answers
+                .iter()
+                .any(|a| a.path == Path::new("/no/such") && !a.there && a.fill.is_none())
+        );
         // Answered, so it can be asked again.
         usage.request(vec![ask("/", true)]);
         assert!(usage.pending.contains(Path::new("/")));

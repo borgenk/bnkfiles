@@ -383,7 +383,7 @@ fn jpeg_holds_coefficients(bytes: &[u8]) -> bool {
                 return match (frame_components, bytes.get(at + 4)) {
                     (Some(frame), Some(&scan)) => scan < frame,
                     _ => true,
-                }
+                };
             }
             _ => {}
         }
@@ -1131,7 +1131,7 @@ mod tests {
         base
     }
 
-    extern "C" {
+    unsafe extern "C" {
         fn mkfifo(path: *const std::ffi::c_char, mode: u32) -> c_int;
     }
 
@@ -1151,9 +1151,11 @@ mod tests {
             started.elapsed() < Duration::from_secs(5),
             "it did not wait"
         );
-        assert!(Image::load(&pipe)
-            .err()
-            .is_some_and(|e| e.to_string().contains("not a regular file")));
+        assert!(
+            Image::load(&pipe)
+                .err()
+                .is_some_and(|e| e.to_string().contains("not a regular file"))
+        );
         assert!(read_source(&pipe).is_none());
 
         std::fs::remove_dir_all(&dir).expect("cleanup");

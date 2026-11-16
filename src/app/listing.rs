@@ -48,11 +48,10 @@ impl State {
                 .path
                 .file_name()
                 .and_then(|n| self.saved_thumbs.get(n))
+                && saved.matches(entry, spec)
             {
-                if saved.matches(entry, spec) {
-                    kept.push(saved.clone());
-                    continue;
-                }
+                kept.push(saved.clone());
+                continue;
             }
             let Some(image) = self.row_thumb_key(row).and_then(|key| self.store.get(&key)) else {
                 continue;

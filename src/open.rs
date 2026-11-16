@@ -17,7 +17,7 @@
 //! The command is exec'd directly, never through a shell, so shell
 //! metacharacters in a `.desktop` file on disk are inert.
 
-use std::ffi::{c_char, c_int, c_long, c_uint, c_void, CString, OsString};
+use std::ffi::{CString, OsString, c_char, c_int, c_long, c_uint, c_void};
 use std::io::Read;
 use std::os::fd::{AsRawFd, OwnedFd};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
@@ -26,7 +26,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::platform::error::{Error, Result};
-use crate::platform::ffi::{pipe, PollSet};
+use crate::platform::ffi::{PollSet, pipe};
 
 /// How much of a `.desktop` file is worth reading. They are a few hundred bytes;
 /// anything past this is not a desktop entry and is not going to be parsed into
@@ -109,10 +109,10 @@ impl Entry {
         {
             return None;
         }
-        if let Some(try_exec) = desktop_field(text, "TryExec") {
-            if !program_found(&try_exec, &dirs.bin) {
-                return None;
-            }
+        if let Some(try_exec) = desktop_field(text, "TryExec")
+            && !program_found(&try_exec, &dirs.bin)
+        {
+            return None;
         }
         Some(Self {
             id: id.to_string(),
@@ -355,10 +355,10 @@ fn desktop_field(text: &str, key: &str) -> Option<String> {
         if !in_entry || line.starts_with('#') {
             continue;
         }
-        if let Some((k, value)) = line.split_once('=') {
-            if k.trim() == key {
-                return Some(unescape(value.trim()));
-            }
+        if let Some((k, value)) = line.split_once('=')
+            && k.trim() == key
+        {
+            return Some(unescape(value.trim()));
         }
     }
     None
@@ -538,7 +538,7 @@ pub fn percent_encode_path(path: &Path) -> String {
 // Declared here rather than in `platform/ffi.rs`: spawning a handler is this
 // module's business, not the platform layer's, so the calls live with the one
 // module that makes them.
-extern "C" {
+unsafe extern "C" {
     fn fork() -> c_int;
     fn setsid() -> c_int;
     fn execvp(file: *const c_char, argv: *const *const c_char) -> c_int;
@@ -1053,10 +1053,10 @@ Exec=loupe --new-window
     fn written_line(path: &Path) -> Vec<u8> {
         let deadline = Instant::now() + Duration::from_secs(10);
         loop {
-            if let Ok(bytes) = std::fs::read(path) {
-                if bytes.ends_with(b"\n") {
-                    return bytes;
-                }
+            if let Ok(bytes) = std::fs::read(path)
+                && bytes.ends_with(b"\n")
+            {
+                return bytes;
             }
             assert!(
                 Instant::now() < deadline,
@@ -1136,7 +1136,7 @@ Exec=loupe --new-window
 
     #[test]
     fn a_descriptor_without_close_on_exec_does_not_reach_the_command() {
-        extern "C" {
+        unsafe extern "C" {
             fn dup(fd: c_int) -> c_int;
         }
         // dup() is the plain way to get a descriptor that survives exec, which

@@ -355,13 +355,13 @@ impl ExplicitSync {
         let point = self.release.get(idx)?.point?;
         // A point that cannot be queried is treated as held: freeing late is
         // safe, freeing early is not.
-        if self.slot_release(idx).ok() == Some(SlotRelease::Released) {
-            if let Ok(fence) = self.point_fence(idx, point) {
-                if ffi::wait_sync_file(fence.as_raw_fd(), 0) {
-                    return None;
-                }
-                return Some(RetiredRelease::Fence(fence));
+        if self.slot_release(idx).ok() == Some(SlotRelease::Released)
+            && let Ok(fence) = self.point_fence(idx, point)
+        {
+            if ffi::wait_sync_file(fence.as_raw_fd(), 0) {
+                return None;
             }
+            return Some(RetiredRelease::Fence(fence));
         }
         // Without the wake the image is still reaped by the next frame drawn.
         let _ = self.wake_on_release(idx);
@@ -687,10 +687,8 @@ impl State {
             .iter()
             .position(|&b| b != 0 && b == object)
         {
-            if released {
-                if let Some(busy) = self.presentation.busy.get_mut(idx) {
-                    *busy = false;
-                }
+            if released && let Some(busy) = self.presentation.busy.get_mut(idx) {
+                *busy = false;
             }
             return true;
         }
@@ -1444,12 +1442,12 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use crate::app::present::{
-        color_f32, first_free, may_draw_at, without_images, ExplicitSync, RetiredRelease,
-        SlotRelease,
+        ExplicitSync, RetiredRelease, SlotRelease, color_f32, first_free, may_draw_at,
+        without_images,
     };
     use crate::platform::ffi;
     use crate::platform::geom::Rect;
-    use crate::render::display::{damage, DrawCmd};
+    use crate::render::display::{DrawCmd, damage};
     use crate::render::gpu::TextureKey;
     use crate::render::image::ImageKey;
     use crate::theme::CONTENT_BG;

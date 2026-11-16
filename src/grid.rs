@@ -344,7 +344,7 @@ impl Layout {
 
 #[cfg(test)]
 mod tests {
-    use crate::grid::{cover_crop, Layout, Metrics, Tiling, PAD, SPACING, THUMB};
+    use crate::grid::{Layout, Metrics, PAD, SPACING, THUMB, Tiling, cover_crop};
     use crate::platform::geom::Rect;
     use crate::platform::geom::Scale;
 

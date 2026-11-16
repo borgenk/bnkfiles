@@ -245,10 +245,10 @@ fn parse(text: &str) -> Settings {
             }
             "sort_descending" => s.order.descending = value == "true",
             "shape" => {
-                if let Some((shape, dir)) = raw.split_once(' ') {
-                    if let (Some(shape), false) = (Shape::from_key(shape), dir.is_empty()) {
-                        s.shapes.push((PathBuf::from(dir), shape));
-                    }
+                if let Some((shape, dir)) = raw.split_once(' ')
+                    && let (Some(shape), false) = (Shape::from_key(shape), dir.is_empty())
+                {
+                    s.shapes.push((PathBuf::from(dir), shape));
                 }
             }
             _ => {}
@@ -261,11 +261,7 @@ fn parse(text: &str) -> Settings {
 fn config_path() -> Option<PathBuf> {
     let mut base = if let Some(xdg) = std::env::var_os("XDG_CONFIG_HOME") {
         let p = PathBuf::from(xdg);
-        if p.is_absolute() {
-            Some(p)
-        } else {
-            None
-        }
+        if p.is_absolute() { Some(p) } else { None }
     } else {
         None
     };

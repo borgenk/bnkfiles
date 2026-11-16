@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use crate::app::{State, ViewMode, PRELOAD_AHEAD, RESIDENT_FULL_BUDGET};
+use crate::app::{PRELOAD_AHEAD, RESIDENT_FULL_BUDGET, State, ViewMode};
 use crate::loader::{Class, Job, Outcome, Req};
 use crate::render::image::{Image, ImageKey, ThumbFit, ThumbSpec};
 use crate::{files, thumbcache};
@@ -401,10 +401,10 @@ impl State {
                 v.push(idx);
             }
         }
-        if let Some(s) = self.shown {
-            if !v.contains(&s) {
-                v.push(s);
-            }
+        if let Some(s) = self.shown
+            && !v.contains(&s)
+        {
+            v.push(s);
         }
         v
     }

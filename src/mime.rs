@@ -340,15 +340,15 @@ pub fn sniff(head: &[u8], extension: Option<&str>) -> &'static str {
     }
     // RIFF is a container: the type is the four bytes at offset 8, so a WebP and
     // a WAV are told apart there rather than by their shared header.
-    if head.starts_with(b"RIFF") {
-        if let Some(kind) = head.get(8..12) {
-            return match kind {
-                b"WEBP" => "image/webp",
-                b"WAVE" => "audio/wav",
-                b"AVI " => "video/x-msvideo",
-                _ => UNKNOWN,
-            };
-        }
+    if head.starts_with(b"RIFF")
+        && let Some(kind) = head.get(8..12)
+    {
+        return match kind {
+            b"WEBP" => "image/webp",
+            b"WAVE" => "audio/wav",
+            b"AVI " => "video/x-msvideo",
+            _ => UNKNOWN,
+        };
     }
     if head.starts_with(b"PK\x03\x04") {
         // A document is a zip, but opening one in the archive manager is not

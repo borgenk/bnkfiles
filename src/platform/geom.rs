@@ -62,7 +62,7 @@ mod tests {
         assert_eq!(logical_to_device(100, 180), 150); // 1.5x
         assert_eq!(logical_to_device(100, 150), 125); // 1.25x
         assert_eq!(logical_to_device(101, 150), 126); // 126.25 -> 126 (nearest)
-                                                      // No overflow at the extremes (u64 math, then narrowed).
+        // No overflow at the extremes (u64 math, then narrowed).
         assert_eq!(logical_to_device(16384, 240), 32768);
     }
 

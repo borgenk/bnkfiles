@@ -164,9 +164,10 @@ mod tests {
             },
             &utc,
         );
-        assert!(with
-            .rows
-            .contains(&("Dimensions", "4000 × 3000".to_string())));
+        assert!(
+            with.rows
+                .contains(&("Dimensions", "4000 × 3000".to_string()))
+        );
     }
 
     #[test]

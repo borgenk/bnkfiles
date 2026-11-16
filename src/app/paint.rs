@@ -8,7 +8,7 @@
 //! resize costs no CPU pixels at all, and it is the same work whether the picture is
 //! shown at 5% or 500%.
 
-use crate::app::{Focus, State, ViewMode, FONT_BROWSE, FONT_LABEL, FONT_STATUS};
+use crate::app::{FONT_BROWSE, FONT_LABEL, FONT_STATUS, Focus, State, ViewMode};
 use crate::explorer;
 use crate::files::{self, FsEntry};
 use crate::filter;
@@ -1806,19 +1806,19 @@ impl State {
             // The text cursor, drawn where the characters before it end rather
             // than at a character count, so a name with an accent in it puts the
             // caret where the glyphs actually stop.
-            if let Some((caret_line, offset)) = caret {
-                if caret_line == i {
-                    let x = px + pad + self.text_width(size, &line[..offset.min(line.len())]);
-                    list.push(DrawCmd::Fill {
-                        rect: Rect {
-                            x,
-                            y,
-                            w: self.scale().px(2).max(1),
-                            h: metrics.line_height,
-                        },
-                        color: TEXT_FG,
-                    });
-                }
+            if let Some((caret_line, offset)) = caret
+                && caret_line == i
+            {
+                let x = px + pad + self.text_width(size, &line[..offset.min(line.len())]);
+                list.push(DrawCmd::Fill {
+                    rect: Rect {
+                        x,
+                        y,
+                        w: self.scale().px(2).max(1),
+                        h: metrics.line_height,
+                    },
+                    color: TEXT_FG,
+                });
             }
         }
     }

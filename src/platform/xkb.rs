@@ -64,7 +64,7 @@ const XKB_COMPOSE_CANCELLED: c_int = 3;
 
 #[link(name = "xkbcommon")]
 #[allow(non_snake_case)]
-extern "C" {
+unsafe extern "C" {
     fn xkb_context_new(flags: u32) -> *mut c_void;
     fn xkb_context_unref(ctx: *mut c_void);
     fn xkb_keymap_new_from_string(
@@ -472,7 +472,7 @@ xkb_keymap {
     // Declared for the tests only: they build the table from a buffer, so the suite
     // does not depend on the system's `Compose` file.
     #[link(name = "xkbcommon")]
-    extern "C" {
+    unsafe extern "C" {
         fn xkb_compose_table_new_from_buffer(
             ctx: *mut c_void,
             buffer: *const c_char,

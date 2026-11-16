@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use crate::app::{
-    read_head, Focus, PendingFocus, State, ViewMode, FONT_BROWSE, FONT_LABEL, FONT_STATUS,
+    FONT_BROWSE, FONT_LABEL, FONT_STATUS, Focus, PendingFocus, State, ViewMode, read_head,
 };
 use crate::explorer::{self, Segment};
 use crate::files::{self, FsEntry};
@@ -90,11 +90,11 @@ impl State {
     pub(super) fn toggle_viewer_frame(&mut self) {
         let before = self.canvas();
         self.viewer_framed = !self.viewer_framed;
-        if let (Some(before), Some((w, h, iw, ih))) = (before, self.view_dims()) {
-            if let Some(after) = self.canvas() {
-                let (dx, dy) = ((before.x - after.x) as f32, (before.y - after.y) as f32);
-                self.viewer.pan_by(dx, dy, w, h, iw, ih);
-            }
+        if let (Some(before), Some((w, h, iw, ih))) = (before, self.view_dims())
+            && let Some(after) = self.canvas()
+        {
+            let (dx, dy) = ((before.x - after.x) as f32, (before.y - after.y) as f32);
+            self.viewer.pan_by(dx, dy, w, h, iw, ih);
         }
         self.update_hover();
         self.dirty = true;
@@ -359,12 +359,12 @@ impl State {
     /// Step forward through the history: the mirror of [`Self::go_back`].
     pub(super) fn go_forward(&mut self) {
         // The latest step back was out of a picture: forward is into it again.
-        if let Some(path) = self.reopen.take() {
-            if let Some(row) = self.row_of(&path) {
-                self.sel.click(row);
-                self.activate_lead();
-                return;
-            }
+        if let Some(path) = self.reopen.take()
+            && let Some(row) = self.row_of(&path)
+        {
+            self.sel.click(row);
+            self.activate_lead();
+            return;
         }
         let leaving = self.scan_dir.clone();
         if let Some(to) = self.history.forward(&leaving) {

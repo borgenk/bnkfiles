@@ -66,12 +66,11 @@ impl State {
             rows_rev: self.rows_rev,
             aspects_rev: self.aspects_rev,
         };
-        if let Ok(memo) = self.masonry.try_borrow() {
-            if let Some((made, rows)) = memo.as_ref() {
-                if *made == made_for {
-                    return Rc::clone(rows);
-                }
-            }
+        if let Ok(memo) = self.masonry.try_borrow()
+            && let Some((made, rows)) = memo.as_ref()
+            && *made == made_for
+        {
+            return Rc::clone(rows);
         }
         let ratios: Vec<f32> = (0..self.rows.len()).map(|r| self.row_shape(r)).collect();
         let columns = Rc::new(Masonry::build(&ratios, width, m));

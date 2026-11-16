@@ -32,7 +32,7 @@
 //! the point of use, so the whole thing can be exercised against a temp directory
 //! instead of against whatever this machine's home trash happens to contain.
 
-use std::ffi::{c_uint, OsStr, OsString};
+use std::ffi::{OsStr, OsString, c_uint};
 use std::fs;
 use std::io;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
@@ -313,7 +313,7 @@ fn topdir_trash(topdir: &Path, uid: u32) -> io::Result<PathBuf> {
 
 // Declared here rather than in `platform/ffi.rs`: only the trash asks who the
 // user is, so the call lives with it.
-extern "C" {
+unsafe extern "C" {
     fn getuid() -> c_uint;
 }
 

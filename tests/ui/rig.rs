@@ -247,10 +247,10 @@ impl Rig {
         let (tx, probes) = mpsc::channel();
         std::thread::spawn(move || {
             for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-                if let Some(probe) = Probe::parse(&line) {
-                    if tx.send(probe).is_err() {
-                        break;
-                    }
+                if let Some(probe) = Probe::parse(&line)
+                    && tx.send(probe).is_err()
+                {
+                    break;
                 }
             }
         });

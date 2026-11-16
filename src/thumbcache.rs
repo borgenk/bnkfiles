@@ -286,10 +286,10 @@ impl Cache {
         }
         if entries.is_empty() {
             // Not an error if it was not there to begin with.
-            if let Err(e) = std::fs::remove_file(&path) {
-                if e.kind() != std::io::ErrorKind::NotFound {
-                    return Err(e);
-                }
+            if let Err(e) = std::fs::remove_file(&path)
+                && e.kind() != std::io::ErrorKind::NotFound
+            {
+                return Err(e);
             }
             return Ok(());
         }
@@ -409,13 +409,13 @@ impl Writer {
             .spawn(move || {
                 for (dir, entries) in queue {
                     // A cache that cannot be written is a cache that is not there.
-                    if let Err(e) = cache.save(&dir, &entries) {
-                        if report {
-                            eprintln!(
-                                "bnkfiles: could not save thumbnails for {}: {e}",
-                                dir.display()
-                            );
-                        }
+                    if let Err(e) = cache.save(&dir, &entries)
+                        && report
+                    {
+                        eprintln!(
+                            "bnkfiles: could not save thumbnails for {}: {e}",
+                            dir.display()
+                        );
                     }
                     cache.trim(BUDGET);
                 }

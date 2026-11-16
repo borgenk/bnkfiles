@@ -632,11 +632,7 @@ fn the_cursor_is_visible_in_both_layouts() {
 fn panorama(dir: &Path) {
     let (left, right) = (colour_of(7), colour_of(8));
     write_bmp(&dir.join("panorama.bmp"), 3000, 1000, |x, _| {
-        if x < 1500 {
-            left
-        } else {
-            right
-        }
+        if x < 1500 { left } else { right }
     });
 }
 

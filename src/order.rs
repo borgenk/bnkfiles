@@ -11,7 +11,7 @@
 
 use std::cmp::Ordering;
 
-use crate::files::{natural_cmp, FsEntry};
+use crate::files::{FsEntry, natural_cmp};
 
 /// The column a listing is sorted by.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

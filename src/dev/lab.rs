@@ -244,10 +244,10 @@ fn load_baseline() -> Result<HashMap<String, u64>> {
     let mut map = HashMap::new();
     for line in text.lines() {
         let mut f = line.split('\t');
-        if let (Some(name), Some(ns)) = (f.next(), f.next()) {
-            if let Ok(ns) = ns.parse::<u64>() {
-                map.insert(name.to_string(), ns);
-            }
+        if let (Some(name), Some(ns)) = (f.next(), f.next())
+            && let Ok(ns) = ns.parse::<u64>()
+        {
+            map.insert(name.to_string(), ns);
         }
     }
     Ok(map)
